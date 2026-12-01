@@ -120,7 +120,7 @@ class CameraPipeline:
         width: int,
         rtsp_url_file: Optional[Path] = None,
         latest_detect: Optional[LatestFrame] = None,
-        detect_fps: int = 1,
+        detect_fps: int = 5,  # not below the picture rates: a slower branch makes ffmpeg emit every output in one burst per second
         latest_hd: Optional[LatestFrame] = None,
         hd_fps: int = 2,
     ) -> None:
