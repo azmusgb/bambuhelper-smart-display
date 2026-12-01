@@ -308,6 +308,28 @@ class MjpegStreamTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_viewer_slot_is_returned_when_the_client_leaves(self) -> None:
+        import http.client
+        import time
+        hd = bridge.LatestFrame()
+        hd.update(b"\xff\xd8x\xff\xd9")
+        server, port = self._serve(hd)
+        try:
+            for _ in range(bridge.MAX_STREAM_VIEWERS + 2):   # more connects than slots: each must free its own
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/x2d/stream.mjpg")
+                self.assertEqual(c.getresponse().status, 200)
+                c.close()
+                hd.update(b"\xff\xd8y\xff\xd9")   # a new frame, so the server notices the closed socket on write
+                deadline = time.monotonic() + 3
+                while server.stream_viewers and time.monotonic() < deadline:
+                    hd.update(b"\xff\xd8z\xff\xd9")
+                    time.sleep(0.05)
+                self.assertEqual(server.stream_viewers, 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_viewers_are_capped(self) -> None:
         import http.client
         hd = bridge.LatestFrame()
