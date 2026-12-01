@@ -239,6 +239,120 @@ class DetectPipelineTests(unittest.TestCase):
             server.server_close()
 
 
+class MjpegStreamTests(unittest.TestCase):
+    """/x2d/stream.mjpg: the HD frames as one multipart stream, so a viewer (OctoEverywhere's Alternative Webcam) needs no
+    second decoder of the printer's camera."""
+
+    def _serve(self, latest_hd):
+        import threading
+        latest = bridge.LatestFrame()
+        server = bridge.BridgeServer(("127.0.0.1", 0), latest, FakePipeline(True), latest_hd=latest_hd)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server, server.server_address[1]
+
+    def test_streams_new_hd_frames_as_multipart(self) -> None:
+        import http.client
+        import threading
+        hd = bridge.LatestFrame()
+        hd.update(b"\xff\xd8one\xff\xd9")
+        server, port = self._serve(hd)
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/x2d/stream.mjpg")
+            r = conn.getresponse()
+            self.assertEqual(r.status, 200)
+            self.assertTrue(r.getheader("Content-Type").startswith("multipart/x-mixed-replace; boundary="))
+            threading.Timer(0.3, lambda: hd.update(b"\xff\xd8two\xff\xd9")).start()
+            body = b""
+            while b"two" not in body:
+                chunk = r.read1(4096)
+                if not chunk:
+                    break
+                body += chunk
+            self.assertIn(b"\xff\xd8one\xff\xd9", body)
+            self.assertIn(b"\xff\xd8two\xff\xd9", body)
+            self.assertIn(b"Content-Type: image/jpeg", body)
+            conn.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_no_frame_yet_is_503_not_an_empty_stream(self) -> None:
+        import urllib.error
+        import urllib.request
+        server, port = self._serve(bridge.LatestFrame())
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/x2d/stream.mjpg", timeout=5)
+            self.assertEqual(ctx.exception.code, 503)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_stream_ends_when_frames_go_stale(self) -> None:
+        import http.client
+        hd = bridge.LatestFrame()
+        hd.update(b"\xff\xd8old\xff\xd9")
+        server, port = self._serve(hd)
+        old = bridge.STREAM_STALE_SECONDS
+        bridge.STREAM_STALE_SECONDS = 0.4
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/x2d/stream.mjpg")
+            r = conn.getresponse()
+            data = r.read()  # returns only when the server closes the stream
+            self.assertIn(b"old", data)
+            conn.close()
+        finally:
+            bridge.STREAM_STALE_SECONDS = old
+            server.shutdown()
+            server.server_close()
+
+    def test_viewer_slot_is_returned_when_the_client_leaves(self) -> None:
+        import http.client
+        import time
+        hd = bridge.LatestFrame()
+        hd.update(b"\xff\xd8x\xff\xd9")
+        server, port = self._serve(hd)
+        try:
+            for _ in range(bridge.MAX_STREAM_VIEWERS + 2):   # more connects than slots: each must free its own
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/x2d/stream.mjpg")
+                self.assertEqual(c.getresponse().status, 200)
+                c.close()
+                hd.update(b"\xff\xd8y\xff\xd9")   # a new frame, so the server notices the closed socket on write
+                deadline = time.monotonic() + 3
+                while server.stream_viewers and time.monotonic() < deadline:
+                    hd.update(b"\xff\xd8z\xff\xd9")
+                    time.sleep(0.05)
+                self.assertEqual(server.stream_viewers, 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_viewers_are_capped(self) -> None:
+        import http.client
+        hd = bridge.LatestFrame()
+        hd.update(b"\xff\xd8x\xff\xd9")
+        server, port = self._serve(hd)
+        conns = []
+        try:
+            for _ in range(bridge.MAX_STREAM_VIEWERS):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/x2d/stream.mjpg")
+                self.assertEqual(c.getresponse().status, 200)
+                conns.append(c)
+            extra = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            extra.request("GET", "/x2d/stream.mjpg")
+            self.assertEqual(extra.getresponse().status, 503)
+            extra.close()
+        finally:
+            for c in conns:
+                c.close()
+            server.shutdown()
+            server.server_close()
+
+
 class BridgeUrlTests(unittest.TestCase):
     def test_accepts_private_literal_ip_and_fixed_path(self) -> None:
         self.assertEqual(
