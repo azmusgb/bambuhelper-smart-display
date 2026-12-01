@@ -213,6 +213,18 @@ class DetectPipelineTests(unittest.TestCase):
         self.assertIn("scale=416:416", " ".join(args))
         self.assertIn("pipe:4", args)
 
+    def test_detect_branch_is_not_slower_than_the_picture_branches(self) -> None:
+        """A 1 fps branch in the same filter graph made ffmpeg hand every output over in one burst per second (measured on
+        the Pi: 5 frames at once, then nothing for ~1 s, so a latest-frame reader saw ~2 fps of a 5 fps stream)."""
+        import re
+        folder = Path("/tmp")
+        p = bridge.CameraPipeline(bridge.LatestFrame(), folder, folder, folder / "url.txt", "ffmpeg", 5, 384,
+                                  latest_detect=bridge.LatestFrame(), latest_hd=bridge.LatestFrame(), hd_fps=5)
+        graph = " ".join(p.encoder_args(["-i", "test"], detect_pipe=4, hd_pipe=6))
+        rates = {name: int(n) for name, n in re.findall(r"\[v_(disp|det|hd)\]fps=(\d+)", graph)}
+        self.assertEqual(set(rates), {"disp", "det", "hd"})
+        self.assertGreaterEqual(rates["det"], min(rates["disp"], rates["hd"]))
+
     def test_detect_endpoint_served(self) -> None:
         import urllib.request
         import json
