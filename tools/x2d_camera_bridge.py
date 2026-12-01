@@ -42,6 +42,11 @@ DEFAULT_CAMERA_ROOT = Path.home() / "Library/Application Support/BambuStudio/cam
 DEFAULT_PLUGIN_ROOT = Path.home() / "Library/Application Support/BambuStudio/plugins"
 DEFAULT_URL_FILE = DEFAULT_CAMERA_ROOT / "url.txt"
 MAX_JPEG_BYTES = 1024 * 1024
+STREAM_BOUNDARY = "x2dframe"
+STREAM_STALE_SECONDS = 3.0   # a stream whose frames stop for this long is closed, so a viewer reconnects instead of freezing
+MAX_STREAM_VIEWERS = 2       # each viewer holds a thread; /x2d/*.jpg and health stay answerable
+STREAM_POLL_SECONDS = 0.05
+
 # A pipeline that has exited, or produced no frame for this long, is restarted.
 STALL_SECONDS = 15.0
 # FFmpeg repeats the last frame when the printer's stream stalls, so frames keep arriving while the picture is frozen.
@@ -162,6 +167,8 @@ class CameraPipeline:
     def validate(self) -> None:
         if self.fps < 1 or self.fps > 10:
             raise RuntimeError("--fps must be between 1 and 10")
+        if self.hd_fps < 1 or self.hd_fps > 10:
+            raise RuntimeError("--hd-fps must be between 1 and 10")
         if self.width < 160 or self.width > 480 or self.width % 2:
             raise RuntimeError("--width must be an even value from 160 through 480")
         if self.rtsp_url_file is not None:
@@ -616,6 +623,8 @@ class BridgeServer(ThreadingHTTPServer):
         self.latest_hd = latest_hd
         self.pipeline = pipeline
         self.started_monotonic = time.monotonic()
+        self.stream_lock = threading.Lock()
+        self.stream_viewers = 0
 
 
 class BridgeHandler(BaseHTTPRequestHandler):
@@ -645,10 +654,65 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if path in ("/x2d/hd.jpg", "/x2d/hd-frame.jpg"):
             self._frame(self.server.latest_hd or self.server.latest)
             return
+        if path == "/x2d/stream.mjpg":
+            self._stream(self.server.latest_hd or self.server.latest)
+            return
         if path == "/x2d/health.json":
             self._health()
             return
         self.send_error(HTTPStatus.NOT_FOUND)
+
+    def _stream(self, target: LatestFrame) -> None:
+        """The same frames as hd.jpg, pushed as multipart/x-mixed-replace: no extra decoding, only a copy of each new
+        frame. Ends (so the viewer reconnects) when frames go stale or the viewer stops reading."""
+        frame, _sequence, age = target.snapshot()
+        if frame is None or age is None or age > STREAM_STALE_SECONDS:
+            self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        server = self.server
+        with server.stream_lock:
+            if server.stream_viewers >= MAX_STREAM_VIEWERS:
+                busy = True
+            else:
+                busy = False
+                server.stream_viewers += 1
+        if busy:
+            self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
+            self.send_header("Retry-After", "5")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        try:
+            self.connection.settimeout(10)  # a viewer that stops reading must not hold its thread forever
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={STREAM_BOUNDARY}")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            last_sent = 0
+            while True:
+                frame, sequence, age = target.snapshot()
+                if frame is None or age is None or age > STREAM_STALE_SECONDS:
+                    return
+                if sequence != last_sent:
+                    last_sent = sequence
+                    self.wfile.write(
+                        f"--{STREAM_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n".encode()
+                        + frame + b"\r\n"
+                    )
+                    self.wfile.flush()
+                else:
+                    time.sleep(STREAM_POLL_SECONDS)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            return
+        finally:
+            with server.stream_lock:
+                server.stream_viewers -= 1
 
     def _frame(self, target: LatestFrame) -> None:
         frame, sequence, age = target.snapshot()
@@ -713,6 +777,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--port", type=int, default=8091, help="HTTP port; default 8091")
     parser.add_argument("--fps", type=int, default=5, help="JPEG production rate, 1-10; default 5")
     parser.add_argument("--width", type=int, default=384, help="JPEG width, even 160-480; default 384 (fills the WS350 12.3.9+ camera page)")
+    parser.add_argument("--hd-fps", type=int, default=2, help="rate of the 1280-wide frames (hd.jpg and stream.mjpg), 1-10; default 2")
     parser.add_argument("--ffmpeg", default="ffmpeg", help="FFmpeg executable; default PATH ffmpeg")
     parser.add_argument("--camera-root", type=Path, default=DEFAULT_CAMERA_ROOT)
     parser.add_argument("--plugin-root", type=Path, default=DEFAULT_PLUGIN_ROOT)
@@ -739,6 +804,7 @@ def main() -> int:
         rtsp_url_file=args.rtsp_url_file.expanduser() if args.rtsp_url_file else None,
         latest_detect=latest_detect,
         latest_hd=latest_hd,
+        hd_fps=args.hd_fps,
     )
     pipeline.start()
     server = BridgeServer((args.bind, args.port), latest, pipeline, latest_detect=latest_detect, latest_hd=latest_hd)
@@ -760,6 +826,7 @@ def main() -> int:
     print(f"X2D JPEG bridge listening on http://{args.bind}:{args.port}/x2d/frame.jpg")
     print(f"Failure detection crop: http://{args.bind}:{args.port}/x2d/detect.jpg")
     print(f"High-definition frame: http://{args.bind}:{args.port}/x2d/hd.jpg")
+    print(f"High-definition stream: http://{args.bind}:{args.port}/x2d/stream.mjpg")
     print("Health: /x2d/health.json")
     print("LAN/VPN only; do not port-forward this service to the public Internet.")
     try:

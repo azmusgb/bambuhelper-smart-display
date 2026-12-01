@@ -80,6 +80,12 @@ python3 tools/x2d_camera_bridge.py --fps 3 --width 480
 
 The process owns one Bambu camera session. Stop other manually launched `bambu_source` camera tests first.
 
+Other endpoints: `/x2d/detect.jpg` (failure-detection crop), `/x2d/hd.jpg` (1280 px wide, `--hd-fps` 1-10, default 2) and
+`/x2d/stream.mjpg`, the same HD frames as one `multipart/x-mixed-replace` stream for a viewer such as OctoEverywhere's
+Alternative Webcam. The stream costs a copy of each new frame, not another decode of the printer's camera. At most two
+viewers at once (a third gets 503); it closes if frames go stale for 3 s, so the viewer reconnects. Raise `--hd-fps`
+(for example 5) for smoother remote viewing at a small encoding cost.
+
 ### Keep it running (launchd)
 
 To start the bridge at login and restart it whenever it exits, install a per-user launch agent:
