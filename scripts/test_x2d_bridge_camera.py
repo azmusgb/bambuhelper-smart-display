@@ -225,6 +225,61 @@ class DetectPipelineTests(unittest.TestCase):
         self.assertEqual(set(rates), {"disp", "det", "hd"})
         self.assertGreaterEqual(rates["det"], min(rates["disp"], rates["hd"]))
 
+    def _hd_arrival_gaps(self, seconds: float = 5.0) -> list[float]:
+        """Run the real filter graph on a synthetic 1080p30 source and return the gaps between HD frames as they arrive."""
+        import os
+        import subprocess
+        import threading
+        folder = Path("/tmp")
+        p = bridge.CameraPipeline(bridge.LatestFrame(), folder, folder, folder / "url.txt", shutil.which("ffmpeg") or "ffmpeg",
+                                  5, 384, latest_detect=bridge.LatestFrame(), latest_hd=bridge.LatestFrame(),
+                                  hd_fps=5)
+        det_r, det_w = os.pipe()
+        hd_r, hd_w = os.pipe()
+        args = p.encoder_args(["-re", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30"], detect_pipe=det_w, hd_pipe=hd_w)
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(det_w, hd_w))
+        os.close(det_w)
+        os.close(hd_w)
+        stop = time.monotonic() + seconds
+        arrivals: list[float] = []
+
+        def drain(fd: int, record: bool) -> None:
+            tail = b""
+            while time.monotonic() < stop + 1:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    return
+                if record:
+                    data = tail + chunk
+                    # every mjpeg frame starts with an SOI marker; count the ones that begin in this read
+                    count = data.count(b"\xff\xd8\xff")
+                    arrivals.extend([time.monotonic()] * count)
+                    tail = data[-2:]
+
+        threads = [threading.Thread(target=drain, args=(hd_r, True), daemon=True),
+                   threading.Thread(target=drain, args=(det_r, False), daemon=True),
+                   threading.Thread(target=lambda: proc.stdout.read(), daemon=True)]
+        for t in threads:
+            t.start()
+        time.sleep(seconds + 0.5)
+        proc.kill()
+        proc.wait()
+        os.close(hd_r)
+        os.close(det_r)
+        # a read that returns several frames at once is a burst: those frames share one arrival time
+        distinct = sorted(set(round(a, 3) for a in arrivals))[1:]  # first read includes startup
+        return [b - a for a, b in zip(distinct, distinct[1:])]
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
+    def test_hd_frames_arrive_evenly_not_in_one_second_bursts(self) -> None:
+        """Delivery, not config: runs the real graph with the bridge's default detect rate and bounds the HD gap.
+
+        The 1 s burst needs the Pi's load to show (a fast Mac does not reproduce it with a 1 fps detect branch), so
+        this guards the delivered behaviour here and the Pi measurement in docs/X2D_BRIDGE_CAMERA.md is the control."""
+        gaps = self._hd_arrival_gaps()
+        self.assertTrue(gaps, "no HD frames arrived")
+        self.assertLess(max(gaps), 0.5, f"HD frames arrived with a {max(gaps):.2f} s gap at 5 fps")
+
     def test_detect_endpoint_served(self) -> None:
         import urllib.request
         import json

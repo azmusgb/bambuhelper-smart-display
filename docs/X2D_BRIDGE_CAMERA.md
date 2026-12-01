@@ -86,6 +86,16 @@ Alternative Webcam. The stream costs a copy of each new frame, not another decod
 viewers at once (a third gets 503); it closes if frames go stale for 3 s, so the viewer reconnects. Raise `--hd-fps`
 (for example 5) for smoother remote viewing at a small encoding cost.
 
+#### How ffmpeg schedules the outputs
+
+One ffmpeg decodes the camera once and splits it into the display, detect and HD branches. ffmpeg writes all outputs from
+one scheduler, so a branch that produces frames rarely holds the others back: with the detect branch at 1 fps, the Pi
+(Pi 4, 1080p30 synthetic source) delivered every output in one burst per second, with a largest gap of 1.00 s between
+HD frames even though 5 fps were generated, and a reader that keeps only the latest frame saw about 2 fps. With the
+detect branch at 5 fps the largest gap was 0.27 s for +4 % CPU (no detect branch: 0.24 s). Keep `detect_fps` at or above
+the picture rates. `/x2d/detect.jpg` serves the latest crop per request, so raising its generation rate does not make
+anything run detection more often; consumers still poll at their own rate.
+
 ### Keep it running (launchd)
 
 To start the bridge at login and restart it whenever it exits, install a per-user launch agent:
