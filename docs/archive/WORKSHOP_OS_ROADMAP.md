@@ -1,5 +1,7 @@
 # Workshop OS roadmap
 
+Archived: this describes the release state of about 1 November 2026 (v11.22 to v11.25) and is not current. For release state, use `releases/current.json` and the repository `README.md`.
+
 This document is the persistent product/release roadmap. GitHub issues are reserved for bounded actionable work; long-lived direction lives here.
 
 ## Current release state
