@@ -183,6 +183,10 @@ jobs:
           python3 scripts/validate_os12_premium_ui_v2.py --repo .
           python3 scripts/validate_hub_fetch_limit.py
           python3 scripts/validate_platformio_toolchain.py
+          python3 scripts/validate_settings_parity.py
+          python3 scripts/validate_workshop_ui_review_contract.py
+          python3 scripts/validate_os12_device_contract.py
+          python3 scripts/validate_filament_inventory_device_feed.py
 
       - name: Validate acceptance and recovery tooling
         shell: bash
