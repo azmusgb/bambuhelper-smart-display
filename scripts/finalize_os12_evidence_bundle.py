@@ -13,7 +13,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import sys
 import zipfile
 
 SHA40 = re.compile(r"^[0-9a-f]{40}$")

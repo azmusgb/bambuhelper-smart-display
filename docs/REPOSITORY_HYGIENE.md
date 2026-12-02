@@ -4,7 +4,7 @@ Workshop OS keeps its active repository surface intentionally small and auditabl
 
 ## Source that stays tracked
 
-The incremental `apply_smart_home_*.py` patches, supporting `assets/`, reconstruction scripts and `.bambuhelper-validation/` payloads are **source inputs**. They remain under version control because the accepted firmware is deterministically reconstructed from the pinned BambuHelper baseline rather than stored as a flattened upstream fork.
+The incremental `apply_smart_home_*.py` patches, supporting `assets/` and reconstruction scripts are **source inputs**. They remain under version control because the accepted firmware is deterministically reconstructed from the pinned BambuHelper baseline rather than stored as a flattened upstream fork.
 
 Current-version acceptance evidence also remains tracked when it documents behavior that CI or physical validation depends on.
 
