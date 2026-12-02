@@ -116,7 +116,6 @@ Automation may establish objective machine-observable behavior, but it must not 
 
 - `baseline/` — the pinned upstream BambuHelper's files as Workshop OS changed them (see `docs/UPSTREAM_SYNC.md`); the build lays it over the pinned upstream.
 - `apply_workshop_os12_*.py` — OS12 platform/control/security/update reconstruction layers.
-- `.bambuhelper-validation/` — verified patch payloads required by selected loaders.
 - `.github/workflows/validate.yml` — every change: repository, release, static-installer and tooling contracts.
 - `.github/workflows/firmware.yml` — firmware inputs only: exact-head OS12 reconstruction, every board's build, and the WS350 physical-acceptance candidate artifact.
 - `.github/workflows/companion-ios.yml` — `companion/**` only: protocol validation and iOS Simulator build.

@@ -8,7 +8,6 @@ settings authority.
 from __future__ import annotations
 
 import argparse
-import re
 from pathlib import Path
 import sys as _sys
 from pathlib import Path as _Path
