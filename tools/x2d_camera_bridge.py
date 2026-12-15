@@ -53,6 +53,23 @@ STALL_SECONDS = 15.0
 # A live camera never returns byte-identical JPEGs (sensor noise), so identical bytes for this long mean a frozen source.
 FROZEN_SECONDS = 20.0
 RESTART_BACKOFF_SECONDS = (2.0, 5.0, 15.0, 30.0, 60.0)
+# The restart delay goes back to its first step only after the pipeline has stayed healthy this long. A frame arriving
+# is not recovery: on 15 Dec 2026 frames came back after every restart and froze again 20 s later, 100 times an hour.
+HEALTHY_RESET_SECONDS = 120.0
+# The H2D's stream timestamps jump about 240 s every second or two. The fps filter reads a jump as missing time and
+# fills it with copies of the last frame, which is the frozen picture above. Stamped on arrival, a frame is as old as
+# it really is: a stall still repeats the last frame (and still counts as frozen), a jump no longer does.
+ARRIVAL_TIMESTAMP_ARGS = ["-use_wallclock_as_timestamps", "1"]
+
+# FFmpeg's own words for what went wrong, by kind. Our stop closes its output pipes ("Error muxing a packet",
+# "Broken pipe"); those are not camera faults and are left out.
+_FAULTS = (
+    ("auth", re.compile(rb"401 Unauthorized|403 Forbidden|authorization failed", re.I)),
+    ("timestamps", re.compile(rb"DTS discontinuity|Non-monotonic DTS|timestamp discontinuity", re.I)),
+    ("decoder", re.compile(rb"error while decoding|Invalid data found|decode_slice_header error|no frame!|corrupt", re.I)),
+    ("transport", re.compile(rb"Connection (?:refused|reset|timed out)|Operation timed out|No route to host|"
+                             rb"Network is unreachable|Error during demuxing|Input/output error", re.I)),
+)
 
 
 _CREDENTIALS = re.compile(rb"(rtsps?://)[^/@\s]*@")
@@ -63,8 +80,20 @@ def redact(line: bytes) -> bytes:
     return _CREDENTIALS.sub(rb"\1***@", line)
 
 
-def _forward_redacted(stream) -> None:
+def classify_fault(line: bytes) -> Optional[str]:
+    """The kind of fault an FFmpeg log line reports (auth, timestamps, decoder, transport), or None."""
+    for kind, pattern in _FAULTS:
+        if pattern.search(line):
+            return kind
+    return None
+
+
+def _forward_redacted(stream, note=None) -> None:
     for line in iter(stream.readline, b""):
+        if note is not None:
+            kind = classify_fault(line)
+            if kind is not None:
+                note(kind)
         sys.stderr.buffer.write(redact(line))
         sys.stderr.flush()
 
@@ -150,6 +179,17 @@ class CameraPipeline:
         self.stop_event = threading.Event()
         self.last_error: Optional[str] = None
         self.restarts = 0
+        self.fault_counts: dict[str, int] = {}     # FFmpeg-reported faults by kind since the bridge started
+        self.restart_reason: Optional[str] = None  # why the supervisor last restarted the pipeline
+        self.backoff_seconds = 0.0                 # the delay it used
+        self.backoff_until = 0.0                   # monotonic time the delay ends; the pipeline is down until then
+
+    def note_fault(self, kind: str) -> None:
+        self.fault_counts[kind] = self.fault_counts.get(kind, 0) + 1
+
+    def rtsp_input_args(self) -> list[str]:
+        """FFmpeg's input options for the printer's LAN stream (TCP; the printer's certificate is self-signed)."""
+        return ["-rtsp_transport", "tcp", "-timeout", "10000000", *ARRIVAL_TIMESTAMP_ARGS, "-i", self.rtsp_url()]
 
     def rtsp_url(self) -> str:
         """The printer's LAN stream URL from --rtsp-url-file (owner-only, rtsps://, rtsp://, or bambu://)."""
@@ -314,7 +354,7 @@ class CameraPipeline:
             # One FFmpeg reads the printer's stream over TCP (the printer's certificate is self-signed).
             self.source = None
             self.encoder = subprocess.Popen(
-                self.encoder_args(["-rtsp_transport", "tcp", "-timeout", "10000000", "-i", self.rtsp_url()], detect_pipe=detect_pipe, hd_pipe=hd_pipe),
+                self.encoder_args(self.rtsp_input_args(), detect_pipe=detect_pipe, hd_pipe=hd_pipe),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -327,7 +367,7 @@ class CameraPipeline:
             if self._hd_w is not None:
                 os.close(self._hd_w)
                 self._hd_w = None
-            threading.Thread(target=_forward_redacted, args=(self.encoder.stderr,), name="x2d-ffmpeg-log", daemon=True).start()
+            threading.Thread(target=_forward_redacted, args=(self.encoder.stderr, self.note_fault), name="x2d-ffmpeg-log", daemon=True).start()
             self.thread = threading.Thread(target=self._read_frames, name="x2d-jpeg-reader", daemon=True)
             self.thread.start()
             if self.latest_detect is not None and self._detect_r is not None:
@@ -527,6 +567,14 @@ class CameraPipeline:
             except Exception:
                 pass
             self._detect_w = None
+        for name in ("_hd_r", "_hd_w"):
+            fd = getattr(self, name)
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+                setattr(self, name, None)
         if self._p1s_sock is not None:
             try:
                 self._p1s_sock.close()
@@ -544,11 +592,13 @@ class CameraPipeline:
                 process.wait(timeout=remaining)
             except subprocess.TimeoutExpired:
                 process.kill()
-                process.wait(timeout=1)
-        if self.thread is not None:
-            self.thread.join(timeout=1)
-        if self.detect_thread is not None:
-            self.detect_thread.join(timeout=1)
+                try:
+                    process.wait(timeout=5)  # reaped, so no zombie FFmpeg is left behind a restart
+                except subprocess.TimeoutExpired:
+                    self.last_error = f"process {process.pid} did not exit after kill"
+        for thread in (self.thread, self.detect_thread, self.hd_thread):
+            if thread is not None:
+                thread.join(timeout=1)
 
     def running(self) -> bool:
         """True while both processes (or socket thread) and the frame reader are alive."""
@@ -576,34 +626,65 @@ def needs_restart(pipeline: CameraPipeline, latest: LatestFrame, started: float,
     return None
 
 
-def supervise(pipeline: CameraPipeline, latest: LatestFrame, stop: threading.Event) -> None:
+def camera_state(pipeline: CameraPipeline, latest: LatestFrame, started: float, now: float) -> str:
+    """One word for the camera: ok, starting, backing_off, exited, stalled (no frames) or frozen (the same frame repeated)."""
+    if getattr(pipeline, "backoff_until", 0.0) > time.monotonic():
+        return "backing_off"
+    reason = needs_restart(pipeline, latest, started, now)
+    if reason is None:
+        return "ok" if latest.snapshot()[2] is not None else "starting"
+    if reason.startswith("no camera frame"):
+        return "stalled"
+    if "unchanged" in reason:
+        return "frozen"
+    return "exited"
+
+
+class RecoveryState:
+    """How many restarts in a row have not led to sustained health, and when the pipeline last started."""
+
+    def __init__(self, failures: int = 0, started: float = 0.0) -> None:
+        self.failures, self.started = failures, started
+
+    def delay(self) -> float:
+        return RESTART_BACKOFF_SECONDS[min(self.failures, len(RESTART_BACKOFF_SECONDS) - 1)]
+
+    def after_healthy_tick(self, now: float) -> "RecoveryState":
+        if self.failures and now - self.started >= HEALTHY_RESET_SECONDS:
+            return RecoveryState(0, self.started)
+        return self
+
+
+def supervise(pipeline: CameraPipeline, latest: LatestFrame, stop: threading.Event, clock=time.monotonic) -> None:
     """Restart the camera pipeline when it exits, stalls, or keeps repeating one frame.
 
     The printer only streams while Bambu Studio's live view is open, and
     bambu_source exits when the tunnel closes. Restarting re-reads url.txt, so
     reopening the live view in Studio is enough to bring frames back.
     """
-    started = time.monotonic()
-    failures = 0
+    state = RecoveryState(0, clock())
+    pipeline.started_monotonic = state.started
     while not stop.wait(1.0):
-        now = time.monotonic()
-        reason = needs_restart(pipeline, latest, started, now)
+        now = clock()
+        reason = needs_restart(pipeline, latest, state.started, now)
         if reason is None:
-            if latest.snapshot()[2] is not None and now - started >= STALL_SECONDS:
-                failures = 0
+            state = state.after_healthy_tick(now)
             continue
-        delay = RESTART_BACKOFF_SECONDS[min(failures, len(RESTART_BACKOFF_SECONDS) - 1)]
+        delay = state.delay()
         sys.stderr.write(f"[bridge] {reason}; restarting in {delay:.0f} s\n")
+        pipeline.restart_reason, pipeline.backoff_seconds = reason, delay
         pipeline.stop()
+        pipeline.backoff_until = time.monotonic() + delay
         if stop.wait(delay):
             return
-        failures += 1
+        pipeline.backoff_until = 0.0
         try:
             pipeline.start()
             pipeline.restarts += 1
         except Exception as exc:  # url.txt missing while Studio is closed, etc.
             pipeline.last_error = str(exc)
-        started = time.monotonic()
+        state = RecoveryState(state.failures + 1, clock())
+        pipeline.started_monotonic = state.started
 
 
 class BridgeServer(ThreadingHTTPServer):
@@ -760,6 +841,11 @@ class BridgeHandler(BaseHTTPRequestHandler):
             "ffmpegRunning": ffmpeg_rc is None,
             "uptimeSeconds": round(time.monotonic() - self.server.started_monotonic),
             "lastError": getattr(self.server.pipeline, "last_error", None),
+            "state": camera_state(self.server.pipeline, self.server.latest,
+                                  getattr(self.server.pipeline, "started_monotonic", self.server.started_monotonic), time.monotonic()),
+            "faults": dict(getattr(self.server.pipeline, "fault_counts", {})),
+            "restartReason": getattr(self.server.pipeline, "restart_reason", None),
+            "restartBackoffSeconds": getattr(self.server.pipeline, "backoff_seconds", 0.0),
             "pipelineRestarts": getattr(self.server.pipeline, "restarts", 0),
         }
         encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
