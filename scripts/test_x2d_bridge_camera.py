@@ -153,6 +153,415 @@ class SupervisorTests(unittest.TestCase):
         self.assertIsNone(bridge.LatestFrame().changed_age())
 
 
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class ScriptedStop:
+    """Stands in for the supervisor's stop event: every wait advances the fake clock, and the run ends after `seconds`."""
+
+    def __init__(self, clock: FakeClock, seconds: float, each_second=None) -> None:
+        self.clock, self.until, self.each_second, self.waits = clock, clock.now + seconds, each_second, []
+
+    def wait(self, seconds: float) -> bool:
+        self.waits.append(seconds)
+        self.clock.now += seconds
+        if self.each_second is not None:
+            self.each_second()
+        return self.clock.now >= self.until
+
+
+class RecoveringPipeline:
+    """A pipeline whose running() answer the test scripts; it counts starts and stops."""
+
+    def __init__(self, running: bool = False) -> None:
+        self.is_running, self.starts, self.stops, self.restarts, self.last_error = running, 0, 0, 0, None
+
+    def running(self) -> bool:
+        return self.is_running
+
+    def start(self) -> None:
+        self.starts += 1
+
+    def stop(self) -> None:
+        self.stops += 1
+
+
+class RecoveryTests(unittest.TestCase):
+    """The 15 Dec 2026 loop: the H2D's stream froze every few seconds and the bridge restarted FFmpeg 100 times an hour."""
+
+    def delays(self, stop: ScriptedStop) -> list[float]:
+        return [w for w in stop.waits if w != 1.0]
+
+    def test_repeated_failed_recovery_climbs_the_backoff_and_stays_at_its_top(self) -> None:
+        clock = FakeClock()
+        stop = ScriptedStop(clock, 400)
+        pipeline = RecoveringPipeline(running=False)
+        bridge.supervise(pipeline, bridge.LatestFrame(), stop, clock=clock)
+        self.assertEqual(self.delays(stop)[:7], [2.0, 5.0, 15.0, 30.0, 60.0, 60.0, 60.0])
+        self.assertGreaterEqual(pipeline.starts, 6)
+
+    def test_a_frozen_picture_after_each_restart_does_not_reset_the_backoff(self) -> None:
+        """The defect: frames arrived after every restart, so the delay went back to 2 s each time."""
+        clock = FakeClock()
+        latest = bridge.LatestFrame()
+        pipeline = RecoveringPipeline(running=True)
+        jpeg = b"\xff\xd8same\xff\xd9"
+
+        def frozen_source() -> None:  # the same bytes every second: fresh by age, frozen by content
+            latest.update(jpeg)
+            latest._changed_monotonic -= 1.0
+
+        stop = ScriptedStop(clock, 400, frozen_source)
+        latest.update(jpeg)
+        bridge.supervise(pipeline, latest, stop, clock=clock)
+        delays = self.delays(stop)
+        self.assertGreaterEqual(len(delays), 4)
+        self.assertEqual(delays[:4], [2.0, 5.0, 15.0, 30.0])
+        self.assertLessEqual(pipeline.starts, 8, "restarts stay bounded while the picture is frozen")
+
+    def backoff_after(self, healthy_seconds: float, stall_every: float = 0.0, stall_for: float = 0.0) -> list[float]:
+        """Fail twice, then run for `healthy_seconds` (optionally with a delivery stall of `stall_for` s every
+        `stall_every` s, too short to restart anything), then fail again: the delays the supervisor used."""
+        clock = FakeClock()
+        latest = bridge.LatestFrame()
+        pipeline = RecoveringPipeline(running=False)
+        counter = [0]
+        stop = None
+
+        def source() -> None:
+            if pipeline.starts == 2 and not hasattr(pipeline, "up_from"):
+                pipeline.up_from = clock.now
+                pipeline.is_running = True
+            up = clock.now - getattr(pipeline, "up_from", clock.now)
+            stalled = bool(stall_every) and (up % stall_every) < stall_for
+            if stalled:   # no frame this second: the newest one ages past the viewer's limit, not the restart limit
+                latest._updated_monotonic = time.monotonic() - (bridge.STREAM_STALE_SECONDS + 1)
+            else:
+                counter[0] += 1
+                latest.update(b"\xff\xd8" + str(counter[0]).encode() + b"\xff\xd9")
+            if hasattr(pipeline, "up_from") and up >= healthy_seconds:
+                pipeline.is_running = False
+                if pipeline.starts >= 3:
+                    stop.until = clock.now
+
+        stop = ScriptedStop(clock, 10_000, source)
+        bridge.supervise(pipeline, latest, stop, clock=clock)
+        return self.delays(stop)
+
+    def test_backoff_resets_only_after_sustained_health(self) -> None:
+        self.assertEqual(self.backoff_after(bridge.HEALTHY_RESET_SECONDS / 2)[:3], [2.0, 5.0, 15.0],
+                         "health shorter than the reset time: the delay keeps climbing")
+        self.assertEqual(self.backoff_after(bridge.HEALTHY_RESET_SECONDS + 5)[:3], [2.0, 5.0, 2.0],
+                         "sustained health: the delay starts again")
+        self.assertGreaterEqual(bridge.HEALTHY_RESET_SECONDS, 3 * bridge.FROZEN_SECONDS,
+                                "one frame, or one frozen-detection period, must not count as recovered")
+
+    def test_uptime_with_recurring_short_stalls_is_not_sustained_health(self) -> None:
+        """The H2D on 15 Dec 2026: gaps of 5 to 11 s every 10 to 15 s. Nothing restarts, and nothing is recovered."""
+        delays = self.backoff_after(4 * bridge.HEALTHY_RESET_SECONDS, stall_every=30.0, stall_for=8.0)
+        self.assertEqual(delays[:3], [2.0, 5.0, 15.0], "four reset-times of uptime, never 120 s without a stall")
+        self.assertEqual(len(delays), 3, "the stalls themselves restarted nothing")
+
+    def test_recovery_state_counts_unbroken_health_only(self) -> None:
+        state = bridge.RecoveryState(failures=3, started=0.0)
+        state = state.after_tick(10.0, True)
+        state = state.after_tick(10.0 + bridge.HEALTHY_RESET_SECONDS - 1, True)
+        self.assertEqual(state.failures, 3)
+        state = state.after_tick(10.0 + bridge.HEALTHY_RESET_SECONDS, False)       # one degraded pass
+        state = state.after_tick(10.0 + bridge.HEALTHY_RESET_SECONDS + 1, True)    # the count starts again here
+        self.assertEqual(state.failures, 3)
+        state = state.after_tick(10.0 + 2 * bridge.HEALTHY_RESET_SECONDS, True)
+        self.assertEqual(state.failures, 3)
+        state = state.after_tick(10.0 + 2 * bridge.HEALTHY_RESET_SECONDS + 1, True)
+        self.assertEqual(state.failures, 0)
+
+    def test_startup_grace_restarts_nothing_and_is_not_health(self) -> None:
+        clock = FakeClock()
+        pipeline = RecoveringPipeline(running=True)
+        stop = ScriptedStop(clock, bridge.STALL_SECONDS - 2)          # no frame yet, still inside the grace period
+        bridge.supervise(pipeline, bridge.LatestFrame(), stop, clock=clock)
+        self.assertEqual((pipeline.stops, pipeline.starts), (0, 0))
+        self.assertEqual(bridge.camera_state(pipeline, bridge.LatestFrame(), 100.0, 101.0), "starting")
+        self.assertIsNone(bridge.RecoveryState(2, 0.0).after_tick(5.0, False).healthy_since)
+
+    def test_health_ok_and_state_always_agree(self) -> None:
+        import json
+        import threading
+        import urllib.error
+        import urllib.request
+        jpeg = b"\xff\xd8frame\xff\xd9"
+
+        def fresh() -> "bridge.LatestFrame":
+            latest = bridge.LatestFrame()
+            latest.update(jpeg)
+            return latest
+
+        def aged(seconds: float) -> "bridge.LatestFrame":
+            latest = fresh()
+            latest._updated_monotonic -= seconds
+            return latest
+
+        def frozen() -> "bridge.LatestFrame":
+            latest = fresh()
+            latest._changed_monotonic -= bridge.FROZEN_SECONDS + 1
+            latest.update(jpeg)
+            return latest
+
+        def backing_off() -> RecoveringPipeline:
+            pipeline = RecoveringPipeline(running=False)
+            pipeline.backoff_until = time.monotonic() + 30
+            return pipeline
+
+        long_up, just_up = 600, 1
+        cases = [  # the frames are made just before each read: a case's own age must not include the cases before it
+            ("ok", fresh, lambda: RecoveringPipeline(True), long_up),
+            ("ok", fresh, lambda: RecoveringPipeline(True), just_up),
+            ("starting", bridge.LatestFrame, lambda: RecoveringPipeline(True), just_up),
+            ("starting", lambda: aged(bridge.STREAM_STALE_SECONDS + 1), lambda: RecoveringPipeline(True), just_up),
+            ("stalled", lambda: aged(bridge.STREAM_STALE_SECONDS + 1), lambda: RecoveringPipeline(True), long_up),
+            ("stalled", lambda: aged(bridge.STALL_SECONDS + 1), lambda: RecoveringPipeline(True), long_up),
+            ("frozen", frozen, lambda: RecoveringPipeline(True), long_up),
+            ("frozen", frozen, lambda: RecoveringPipeline(True), just_up),
+            ("exited", fresh, lambda: RecoveringPipeline(False), long_up),
+            ("backing_off", fresh, backing_off, long_up),
+        ]
+        for expected, make_latest, make_pipeline, up in cases:
+            latest, pipeline = make_latest(), make_pipeline()
+            pipeline.started_monotonic = time.monotonic() - up
+            server = bridge.BridgeServer(("127.0.0.1", 0), latest, pipeline)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_address[1]}/x2d/health.json"
+                try:
+                    with urllib.request.urlopen(url) as response:
+                        status, data = response.status, json.loads(response.read().decode())
+                except urllib.error.HTTPError as error:
+                    status, data = error.code, json.loads(error.read().decode())
+                    error.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+            self.assertEqual(data["state"], expected)
+            self.assertEqual(data["ok"], data["state"] == "ok", (expected, data))
+            self.assertEqual(status, 200 if data["ok"] else 503)
+
+    def test_healthy_moving_images_never_restart(self) -> None:
+        clock = FakeClock()
+        latest = bridge.LatestFrame()
+        pipeline = RecoveringPipeline(running=True)
+        counter = [0]
+
+        def moving_source() -> None:
+            counter[0] += 1
+            latest.update(b"\xff\xd8" + str(counter[0]).encode() + b"\xff\xd9")
+
+        stop = ScriptedStop(clock, 300, moving_source)
+        bridge.supervise(pipeline, latest, stop, clock=clock)
+        self.assertEqual((pipeline.stops, pipeline.starts), (0, 0))
+
+    def test_a_stationary_scene_with_sensor_noise_is_healthy(self) -> None:
+        """A still bed is not a frozen stream: real frames differ by a few bytes each time."""
+        latest = bridge.LatestFrame()
+        for i in range(5):
+            latest.update(b"\xff\xd8still-scene" + bytes([i]) + b"\xff\xd9")
+            latest._changed_monotonic -= bridge.FROZEN_SECONDS - 1   # almost, but never, frozen for the limit
+        self.assertIsNone(bridge.needs_restart(FakePipeline(True), latest, 0.0, bridge.STALL_SECONDS + 5))
+        self.assertEqual(bridge.camera_state(FakePipeline(True), latest, 0.0, bridge.STALL_SECONDS + 5), "ok")
+
+    def test_health_states_name_what_is_wrong(self) -> None:
+        late = bridge.STALL_SECONDS + 5
+        jpeg = b"\xff\xd8frame\xff\xd9"
+        empty = bridge.LatestFrame()
+        self.assertEqual(bridge.camera_state(FakePipeline(True), empty, 100.0, 101.0), "starting")
+        stale = bridge.LatestFrame()
+        stale.update(jpeg)
+        stale._updated_monotonic -= bridge.STREAM_STALE_SECONDS + 1
+        self.assertEqual(bridge.camera_state(FakePipeline(True), stale, 100.0, 101.0), "starting",
+                         "just restarted, newest frame from before the restart: not ok yet")
+        self.assertEqual(bridge.camera_state(FakePipeline(True), empty, 0.0, late), "stalled")
+        self.assertEqual(bridge.camera_state(FakePipeline(False), empty, 0.0, 1.0), "exited")
+        frozen = bridge.LatestFrame()
+        frozen.update(jpeg)
+        frozen._changed_monotonic -= bridge.FROZEN_SECONDS + 1
+        frozen.update(jpeg)
+        self.assertEqual(bridge.camera_state(FakePipeline(True), frozen, 0.0, late), "frozen")
+        old = bridge.LatestFrame()
+        old.update(jpeg)
+        old._updated_monotonic -= bridge.STALL_SECONDS + 1
+        self.assertEqual(bridge.camera_state(FakePipeline(True), old, 0.0, late), "stalled")
+        waiting = RecoveringPipeline(running=False)
+        waiting.backoff_until = time.monotonic() + 30
+        self.assertEqual(bridge.camera_state(waiting, empty, 0.0, 1.0), "backing_off")
+
+    def test_ffmpeg_messages_are_sorted_into_fault_kinds(self) -> None:
+        cases = {
+            b"[rtsp @ 0x1] DTS discontinuity in stream 0: packet 40 with DTS 119793, packet 41 with DTS 21875148": "timestamps",
+            b"[vost#0:0/mjpeg @ 0x1] Non-monotonic DTS; previous: 5, current: 3": "timestamps",
+            b"[rtsp @ 0x1] method DESCRIBE failed: 401 Unauthorized": "auth",
+            b"[in#0 @ 0x1] Error opening input: Server returned 401 Unauthorized (authorization failed)": "auth",
+            b"[h264 @ 0x1] error while decoding MB 12 4, bytestream -5": "decoder",
+            b"[in#0 @ 0x1] Error opening input: Invalid data found when processing input": "decoder",
+            b"[tcp @ 0x1] Connection to tcp://10.0.0.106:322 failed: Connection refused": "transport",
+            b"[in#0 @ 0x1] Error opening input: Operation timed out": "transport",
+            b"[in#0/rtsp @ 0x1] Error during demuxing: Connection reset by peer": "transport",
+        }
+        for line, kind in cases.items():
+            self.assertEqual(bridge.classify_fault(line), kind, line)
+        self.assertIsNone(bridge.classify_fault(b"frame=  100 fps=5.0 q=5.0 size=N/A"))
+        self.assertIsNone(bridge.classify_fault(b"[out#1/image2pipe @ 0x1] Error muxing a packet"),
+                          "our own stop closes the pipes; that is not a camera fault")
+
+    def test_health_reports_state_faults_and_backoff(self) -> None:
+        import json
+        import threading
+        import urllib.error
+        import urllib.request
+        latest = bridge.LatestFrame()
+        jpeg = b"\xff\xd8frame\xff\xd9"
+        latest.update(jpeg)
+        latest._changed_monotonic -= bridge.FROZEN_SECONDS + 1
+        latest.update(jpeg)
+        pipeline = RecoveringPipeline(running=True)
+        pipeline.fault_counts = {"timestamps": 3}
+        pipeline.restart_reason = "camera frame unchanged for 20 s"
+        pipeline.backoff_seconds = 15.0
+        server = bridge.BridgeServer(("127.0.0.1", 0), latest, pipeline)
+        server.started_monotonic = time.monotonic() - 60
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}/x2d/health.json")
+            data = json.loads(caught.exception.read().decode())
+            caught.exception.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["state"], "frozen")
+        self.assertEqual(data["faults"], {"timestamps": 3})
+        self.assertEqual(data["restartReason"], "camera frame unchanged for 20 s")
+        self.assertEqual(data["restartBackoffSeconds"], 15.0)
+
+    def test_stop_reaps_an_encoder_that_ignores_terminate_and_closes_every_pipe(self) -> None:
+        import os
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            pipeline = bridge.CameraPipeline(bridge.LatestFrame(), folder, folder, folder / "url.txt", "ffmpeg", 5, 384)
+            stubborn = subprocess.Popen(
+                [sys.executable, "-c", "import signal,time,sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('up', flush=True); time.sleep(60)"],
+                stdout=subprocess.PIPE)
+            self.assertEqual(stubborn.stdout.readline().strip(), b"up")
+            pipeline.encoder = stubborn
+            pipeline._hd_r, pipeline._hd_w = os.pipe()
+            pipeline._detect_r, pipeline._detect_w = os.pipe()
+            fds = (pipeline._hd_r, pipeline._hd_w, pipeline._detect_r, pipeline._detect_w)
+            pipeline.stop()
+            self.assertIsNotNone(stubborn.poll(), "the encoder was left running")
+            self.assertFalse(pipeline.running())
+            for fd in fds:
+                with self.assertRaises(OSError):
+                    os.fstat(fd)
+            stubborn.stdout.close()
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
+class TimestampJumpTests(unittest.TestCase):
+    """The H2D's stream jumps about 240 s every second or two (capture of 15 Dec 2026, docs/X2D_BRIDGE_CAMERA.md).
+
+    The pts-based fps filter fills each jump with copies of the last frame; frames stamped on arrival have no jump."""
+
+    def frames(self, input_args: list[str]) -> list[bytes]:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            clip = folder / "jump.mkv"
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=2",
+                 "-vf", "setpts=PTS+if(gte(N\\,30)\\,60/TB\\,0)", "-c:v", "mjpeg", "-q:v", "5", "-copyts", str(clip)],
+                check=True)
+            pipeline = bridge.CameraPipeline(bridge.LatestFrame(), folder, folder, folder / "url.txt", "ffmpeg", 5, 384)
+            # Fed through a pipe over two seconds, as a stream arrives: a file read at once has no arrival times.
+            data = clip.read_bytes()
+            proc = subprocess.Popen(pipeline.encoder_args([*input_args, "-f", "matroska", "-i", "pipe:0"]), stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            collected: list[bytes] = []
+            import threading
+            reader = threading.Thread(target=lambda: collected.append(proc.stdout.read()), daemon=True)
+            reader.start()
+            step = max(1, len(data) // 20)
+            for offset in range(0, len(data), step):
+                proc.stdin.write(data[offset:offset + step])
+                proc.stdin.flush()
+                time.sleep(0.1)
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=120), 0)
+            reader.join(timeout=10)
+            proc.stdout.close()
+            out = collected[0] if collected else b""
+        frames, start = [], out.find(b"\xff\xd8")
+        while start >= 0:
+            end = out.find(b"\xff\xd9", start + 2)
+            if end < 0:
+                break
+            frames.append(out[start:end + 2])
+            start = out.find(b"\xff\xd8", end + 2)
+        return frames
+
+    @staticmethod
+    def longest_run(frames: list[bytes]) -> int:
+        best = run = 0
+        last = None
+        for frame in frames:
+            run = run + 1 if frame == last else 1
+            best, last = max(best, run), frame
+        return best
+
+    def test_a_timestamp_jump_becomes_duplicate_frames_without_arrival_stamps(self) -> None:
+        frames = self.frames([])
+        self.assertGreater(self.longest_run(frames), 5 * bridge.FROZEN_SECONDS,
+                           "the control: a 60 s jump at 5 fps is about 300 copies, longer than the frozen limit")
+
+    def test_arrival_stamps_leave_no_duplicates_across_a_timestamp_jump(self) -> None:
+        frames = self.frames(bridge.ARRIVAL_TIMESTAMP_ARGS)
+        self.assertTrue(frames, "no frames")
+        self.assertGreaterEqual(len(set(frames)), 5)
+        self.assertLess(self.longest_run(frames), 5 * bridge.FROZEN_SECONDS / 4, "far under the frozen limit, with room for a slow runner")
+
+    def test_the_printer_stream_is_read_with_arrival_stamps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            url = folder / "rtsp-url"
+            url.write_text("rtsps://bblp:abcd1234@10.0.0.38:322/streaming/live/1\n", encoding="utf-8")
+            url.chmod(0o600)
+            pipeline = bridge.CameraPipeline(bridge.LatestFrame(), folder, folder, folder / "url.txt", "ffmpeg", 5, 384, rtsp_url_file=url)
+            args = pipeline.rtsp_input_args()
+        joined = " ".join(args)
+        self.assertIn("-rtsp_transport tcp", joined)
+        self.assertIn(" ".join(bridge.ARRIVAL_TIMESTAMP_ARGS), joined)
+        self.assertLess(args.index(bridge.ARRIVAL_TIMESTAMP_ARGS[0]), args.index("-i"), "an input option goes before -i")
+
+    def test_only_the_rtsp_reader_gets_arrival_stamps(self) -> None:
+        """Every rtsps:// printer (X2D, H2D) goes through rtsp_input_args. The Mac's bambu_source pipe keeps its own
+        input options, and a port-6000 printer is read from a socket with no FFmpeg at all."""
+        import inspect
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            pipeline = bridge.CameraPipeline(bridge.LatestFrame(), folder, folder, folder / "url.txt", "ffmpeg", 5, 384)
+            self.assertNotIn(bridge.ARRIVAL_TIMESTAMP_ARGS[0], pipeline.encoder_args(["-f", "h264", "-i", "pipe:0"]))
+        source = inspect.getsource(bridge.CameraPipeline.start)
+        self.assertEqual(source.count("rtsp_input_args()"), 1)
+        self.assertNotIn("ARRIVAL_TIMESTAMP_ARGS", source)
+
+
 class RtspSourceTests(unittest.TestCase):
     """--rtsp-url-file: the printer's LAN stream read by FFmpeg alone (the Raspberry Pi bridge)."""
 

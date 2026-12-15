@@ -146,9 +146,35 @@ A healthy response resembles:
 The bridge restarts its camera pipeline by itself, with a back-off from 2 s up to 60 s, when:
 
 - `bambu_source` or FFmpeg exits, for example because the live view in Bambu Studio was closed; or
-- no new frame arrives for 15 s.
+- no new frame arrives for 15 s; or
+- the same frame repeats for 20 s (FFmpeg repeats the last frame when the stream stalls).
 
 Each restart re-reads `url.txt`, so reopening the X2D live view in Studio is enough to bring frames back. `pipelineRestarts` counts the restarts.
+
+The delay goes back to 2 s only after 120 s of unbroken health (`HEALTHY_RESET_SECONDS`): every pass in that time must find a frame newer than 3 s whose picture changed within 20 s. Uptime with delivery stalls in it does not count. While a fault keeps coming back the bridge settles at one restart about every 80 s (60 s delay plus the 20 s it takes to see a frozen picture), not one every 30 s.
+
+`health.json` also says what is wrong:
+
+| Field | Meaning |
+|---|---|
+| `state` | `ok`, `starting`, `stalled` (no frame newer than 3 s), `frozen` (one frame repeated for 20 s), `exited` (FFmpeg or the source stopped), `backing_off` (waiting to restart). `ok` is true exactly when `state` is `ok` |
+| `faults` | counts of FFmpeg's own messages by kind since the bridge started: `auth`, `timestamps`, `decoder`, `transport` |
+| `restartReason`, `restartBackoffSeconds` | why the pipeline was last restarted, and the delay used |
+
+### The H2D's timestamp jumps (15 Dec 2026)
+
+The H2D's LAN stream (`rtsps://…:322/streaming/live/1`) delivers video in short bursts whose timestamps jump about 230 to 242 s between bursts. The fps filter read each jump as missing time and filled it with copies of the last frame, so the picture froze, the 20 s rule restarted FFmpeg, and the new connection met the same jump: about 100 restarts an hour, FFmpeg at about 84 % of a core.
+
+The printer's stream is now read with `-use_wallclock_as_timestamps 1`, so a frame is stamped when it arrives. A real stall still repeats the last frame and still counts as frozen.
+
+Measured on two captures from the Pi (kept outside the repository; they are pictures of the workshop):
+
+| Capture | Read as | JPEGs out at 5 fps | Distinct | Longest run of one frame |
+|---|---|---|---|---|
+| 100 s, 631 packets, printer's timestamps (9 jumps), sha256 `4440d24f…` | before: `fps=5` on the printer's timestamps | 10,823 | 112 | 1,211 (242 s) |
+| 100 s, 878 packets, stamped on arrival, sha256 `ee276b66…` | after: `fps=5` on arrival stamps | 145 | 145 | 1 |
+
+Not fixed by this: the stream itself stalls. In the second capture seven gaps were longer than 1 s and the longest was 11.5 s. Those are under the 15 s and 20 s limits, so they no longer restart FFmpeg, but a viewer sees the picture pause and `/x2d/stream.mjpg` closes after 3 s without a frame. Why the H2D stalls and jumps is not known.
 
 Run the bridge in a terminal you keep open (or under `launchd`). A shell that ends sends it SIGTERM, which shuts it down cleanly. The supervisor does not survive that.
 
