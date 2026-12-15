@@ -567,7 +567,10 @@ class CameraPipeline:
             except Exception:
                 pass
             self._detect_w = None
-        for name in ("_hd_r", "_hd_w"):
+        # A running HD reader owns its read end and closes it when FFmpeg ends; closing it here as well could close
+        # whatever was given that number next.
+        hd_reader_alive = self.hd_thread is not None and self.hd_thread.is_alive()
+        for name in ("_hd_w",) if hd_reader_alive else ("_hd_r", "_hd_w"):
             fd = getattr(self, name)
             if fd is not None:
                 try:
@@ -599,6 +602,12 @@ class CameraPipeline:
         for thread in (self.thread, self.detect_thread, self.hd_thread):
             if thread is not None:
                 thread.join(timeout=1)
+        for process in (self.encoder, self.source):
+            if process is not None and process.stdout is not None and process.poll() is not None:
+                try:
+                    process.stdout.close()
+                except Exception:
+                    pass
 
     def running(self) -> bool:
         """True while both processes (or socket thread) and the frame reader are alive."""
@@ -631,8 +640,9 @@ def camera_state(pipeline: CameraPipeline, latest: LatestFrame, started: float, 
     if getattr(pipeline, "backoff_until", 0.0) > time.monotonic():
         return "backing_off"
     reason = needs_restart(pipeline, latest, started, now)
-    if reason is None:
-        return "ok" if latest.snapshot()[2] is not None else "starting"
+    if reason is None:  # also the grace period after a start, when the newest frame may be from before it
+        age = latest.snapshot()[2]
+        return "ok" if age is not None and age <= STREAM_STALE_SECONDS else "starting"
     if reason.startswith("no camera frame"):
         return "stalled"
     if "unchanged" in reason:

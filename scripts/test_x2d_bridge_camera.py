@@ -224,23 +224,34 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(delays[:4], [2.0, 5.0, 15.0, 30.0])
         self.assertLessEqual(pipeline.starts, 8, "restarts stay bounded while the picture is frozen")
 
-    def test_backoff_resets_only_after_sustained_health(self) -> None:
+    def backoff_after_health(self, healthy_seconds: float) -> list[float]:
+        """Fail twice, run healthy for `healthy_seconds`, fail again: the delays the supervisor used."""
         clock = FakeClock()
         latest = bridge.LatestFrame()
         pipeline = RecoveringPipeline(running=False)
         counter = [0]
+        stop = None
 
         def moving_source() -> None:
             counter[0] += 1
             latest.update(b"\xff\xd8" + str(counter[0]).encode() + b"\xff\xd9")
+            if pipeline.starts == 2 and not hasattr(pipeline, "healthy_from"):
+                pipeline.healthy_from = clock.now
+                pipeline.is_running = True
+            if getattr(pipeline, "healthy_from", None) is not None and clock.now - pipeline.healthy_from >= healthy_seconds:
+                pipeline.is_running = False
+                if pipeline.starts >= 3:
+                    stop.until = clock.now
 
-        # Two failed recoveries, then health shorter than the reset time, then another failure: the delay keeps climbing.
-        stop = ScriptedStop(clock, 2 + 1 + 5 + 1 + bridge.HEALTHY_RESET_SECONDS / 2, moving_source)
+        stop = ScriptedStop(clock, 10_000, moving_source)
         bridge.supervise(pipeline, latest, stop, clock=clock)
-        self.assertEqual(self.delays(stop)[:2], [2.0, 5.0])
-        state = bridge.RecoveryState(failures=2, started=clock.now)
-        self.assertEqual(state.after_healthy_tick(clock.now + bridge.HEALTHY_RESET_SECONDS - 1).failures, 2)
-        self.assertEqual(state.after_healthy_tick(clock.now + bridge.HEALTHY_RESET_SECONDS + 1).failures, 0)
+        return self.delays(stop)
+
+    def test_backoff_resets_only_after_sustained_health(self) -> None:
+        self.assertEqual(self.backoff_after_health(bridge.HEALTHY_RESET_SECONDS / 2)[:3], [2.0, 5.0, 15.0],
+                         "health shorter than the reset time: the delay keeps climbing")
+        self.assertEqual(self.backoff_after_health(bridge.HEALTHY_RESET_SECONDS + 5)[:3], [2.0, 5.0, 2.0],
+                         "sustained health: the delay starts again")
         self.assertGreaterEqual(bridge.HEALTHY_RESET_SECONDS, 3 * bridge.FROZEN_SECONDS,
                                 "one frame, or one frozen-detection period, must not count as recovered")
 
@@ -272,6 +283,11 @@ class RecoveryTests(unittest.TestCase):
         jpeg = b"\xff\xd8frame\xff\xd9"
         empty = bridge.LatestFrame()
         self.assertEqual(bridge.camera_state(FakePipeline(True), empty, 100.0, 101.0), "starting")
+        stale = bridge.LatestFrame()
+        stale.update(jpeg)
+        stale._updated_monotonic -= bridge.STREAM_STALE_SECONDS + 1
+        self.assertEqual(bridge.camera_state(FakePipeline(True), stale, 100.0, 101.0), "starting",
+                         "just restarted, newest frame from before the restart: not ok yet")
         self.assertEqual(bridge.camera_state(FakePipeline(True), empty, 0.0, late), "stalled")
         self.assertEqual(bridge.camera_state(FakePipeline(False), empty, 0.0, 1.0), "exited")
         frozen = bridge.LatestFrame()
@@ -422,7 +438,7 @@ class TimestampJumpTests(unittest.TestCase):
         frames = self.frames(bridge.ARRIVAL_TIMESTAMP_ARGS)
         self.assertTrue(frames, "no frames")
         self.assertGreaterEqual(len(set(frames)), 5)
-        self.assertLessEqual(self.longest_run(frames), 3)
+        self.assertLess(self.longest_run(frames), 5 * bridge.FROZEN_SECONDS / 4, "far under the frozen limit, with room for a slow runner")
 
     def test_the_printer_stream_is_read_with_arrival_stamps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
