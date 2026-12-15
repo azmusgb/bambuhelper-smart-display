@@ -151,13 +151,13 @@ The bridge restarts its camera pipeline by itself, with a back-off from 2 s up t
 
 Each restart re-reads `url.txt`, so reopening the X2D live view in Studio is enough to bring frames back. `pipelineRestarts` counts the restarts.
 
-The delay goes back to 2 s only after the pipeline has stayed healthy for 120 s (`HEALTHY_RESET_SECONDS`). While a fault keeps coming back the bridge settles at one restart about every 80 s (60 s delay plus the 20 s it takes to see a frozen picture), not one every 30 s.
+The delay goes back to 2 s only after 120 s of unbroken health (`HEALTHY_RESET_SECONDS`): every pass in that time must find a frame newer than 3 s whose picture changed within 20 s. Uptime with delivery stalls in it does not count. While a fault keeps coming back the bridge settles at one restart about every 80 s (60 s delay plus the 20 s it takes to see a frozen picture), not one every 30 s.
 
 `health.json` also says what is wrong:
 
 | Field | Meaning |
 |---|---|
-| `state` | `ok`, `starting`, `stalled` (no frames), `frozen` (one frame repeated), `exited` (FFmpeg or the source stopped), `backing_off` (waiting to restart) |
+| `state` | `ok`, `starting`, `stalled` (no frame newer than 3 s), `frozen` (one frame repeated for 20 s), `exited` (FFmpeg or the source stopped), `backing_off` (waiting to restart). `ok` is true exactly when `state` is `ok` |
 | `faults` | counts of FFmpeg's own messages by kind since the bridge started: `auth`, `timestamps`, `decoder`, `transport` |
 | `restartReason`, `restartBackoffSeconds` | why the pipeline was last restarted, and the delay used |
 

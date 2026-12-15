@@ -636,33 +636,43 @@ def needs_restart(pipeline: CameraPipeline, latest: LatestFrame, started: float,
 
 
 def camera_state(pipeline: CameraPipeline, latest: LatestFrame, started: float, now: float) -> str:
-    """One word for the camera: ok, starting, backing_off, exited, stalled (no frames) or frozen (the same frame repeated)."""
+    """One word for the camera: ok, starting, backing_off, exited, stalled (no fresh frame) or frozen (one frame repeated).
+
+    "ok" means a viewer is getting a live picture now: a frame newer than STREAM_STALE_SECONDS whose content changed
+    within FROZEN_SECONDS. It is stricter than needs_restart, which waits 15 s and 20 s before it restarts anything:
+    a delivery gap of a few seconds is "stalled" here and restarts nothing."""
     if getattr(pipeline, "backoff_until", 0.0) > time.monotonic():
         return "backing_off"
-    reason = needs_restart(pipeline, latest, started, now)
-    if reason is None:  # also the grace period after a start, when the newest frame may be from before it
-        age = latest.snapshot()[2]
-        return "ok" if age is not None and age <= STREAM_STALE_SECONDS else "starting"
-    if reason.startswith("no camera frame"):
-        return "stalled"
-    if "unchanged" in reason:
+    if not pipeline.running():
+        return "exited"
+    age = latest.snapshot()[2]
+    if age is None or age > STREAM_STALE_SECONDS:
+        return "starting" if now - started < STALL_SECONDS else "stalled"
+    changed = latest.changed_age()
+    if changed is None or changed > FROZEN_SECONDS:
         return "frozen"
-    return "exited"
+    return "ok"
 
 
 class RecoveryState:
-    """How many restarts in a row have not led to sustained health, and when the pipeline last started."""
+    """How many restarts in a row have not led to sustained health, when the pipeline last started, and since when
+    it has been continuously healthy (None while it is not)."""
 
-    def __init__(self, failures: int = 0, started: float = 0.0) -> None:
-        self.failures, self.started = failures, started
+    def __init__(self, failures: int = 0, started: float = 0.0, healthy_since: Optional[float] = None) -> None:
+        self.failures, self.started, self.healthy_since = failures, started, healthy_since
 
     def delay(self) -> float:
         return RESTART_BACKOFF_SECONDS[min(self.failures, len(RESTART_BACKOFF_SECONDS) - 1)]
 
-    def after_healthy_tick(self, now: float) -> "RecoveryState":
-        if self.failures and now - self.started >= HEALTHY_RESET_SECONDS:
-            return RecoveryState(0, self.started)
-        return self
+    def after_tick(self, now: float, healthy: bool) -> "RecoveryState":
+        """The state after one supervisor pass that restarted nothing. Health must be unbroken for
+        HEALTHY_RESET_SECONDS before the delay starts again: uptime with stalls in it does not count."""
+        if not healthy:
+            return RecoveryState(self.failures, self.started, None)
+        since = now if self.healthy_since is None else self.healthy_since
+        if self.failures and now - since >= HEALTHY_RESET_SECONDS:
+            return RecoveryState(0, self.started, since)
+        return RecoveryState(self.failures, self.started, since)
 
 
 def supervise(pipeline: CameraPipeline, latest: LatestFrame, stop: threading.Event, clock=time.monotonic) -> None:
@@ -678,7 +688,7 @@ def supervise(pipeline: CameraPipeline, latest: LatestFrame, stop: threading.Eve
         now = clock()
         reason = needs_restart(pipeline, latest, state.started, now)
         if reason is None:
-            state = state.after_healthy_tick(now)
+            state = state.after_tick(now, camera_state(pipeline, latest, state.started, now) == "ok")
             continue
         delay = state.delay()
         sys.stderr.write(f"[bridge] {reason}; restarting in {delay:.0f} s\n")
@@ -835,10 +845,13 @@ class BridgeHandler(BaseHTTPRequestHandler):
         source_rc = source.poll() if source else None
         ffmpeg_rc = encoder.poll() if encoder else None
         changed = self.server.latest.changed_age()
+        state = camera_state(self.server.pipeline, self.server.latest,
+                             getattr(self.server.pipeline, "started_monotonic", self.server.started_monotonic), time.monotonic())
         payload = {
+            # The rule as before, and never ok while the state says otherwise.
             "ok": bool(
-                frame is not None and age is not None and age <= 3.0 and source_rc is None and ffmpeg_rc is None
-                and changed is not None and changed <= FROZEN_SECONDS
+                frame is not None and age is not None and age <= STREAM_STALE_SECONDS and source_rc is None and ffmpeg_rc is None
+                and changed is not None and changed <= FROZEN_SECONDS and state == "ok"
             ),
             "frameSequence": sequence,
             "frameAgeMs": None if age is None else round(age * 1000),
@@ -851,8 +864,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             "ffmpegRunning": ffmpeg_rc is None,
             "uptimeSeconds": round(time.monotonic() - self.server.started_monotonic),
             "lastError": getattr(self.server.pipeline, "last_error", None),
-            "state": camera_state(self.server.pipeline, self.server.latest,
-                                  getattr(self.server.pipeline, "started_monotonic", self.server.started_monotonic), time.monotonic()),
+            "state": state,
             "faults": dict(getattr(self.server.pipeline, "fault_counts", {})),
             "restartReason": getattr(self.server.pipeline, "restart_reason", None),
             "restartBackoffSeconds": getattr(self.server.pipeline, "backoff_seconds", 0.0),
