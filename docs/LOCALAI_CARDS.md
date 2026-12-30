@@ -160,6 +160,22 @@ For captures, `/hub/show calm` opens the calm screen when it is turned on.
 - **Home after a print.** A finished print keeps the big card for 30 minutes, then Home goes back to Local AI with
   "X2D · Finished 9:33 AM" on the printer row.
 
+### Clear plate
+
+While a finished or failed print waits for its plate, Home's big card says "Tap to clear the plate", and **Printer ›
+Control** has **Clear plate** in place of Pause. Either one asks first: "Is the plate empty?". Bambuddy may start the
+next print in its queue as soon as the plate is cleared, so:
+
+- Only a tap on the question's own **Clear plate** button sends it, once (`POST /api/display/printer/clear`). A double
+  tap on the card doesn't count, and nothing is sent again by itself.
+- It is offered only while a fresh feed's `printer` card has the id `printer-finished` or `printer-failed`. Pi Hub gives
+  those only while Bambuddy waits for the plate, and reads the printer again before it sends anything.
+- "Plate cleared" shows only after the service said yes. Otherwise the display shows the service's own words, or, when
+  the request left and no answer came, "Pi Hub didn't say if it worked. Check the printer before you try again."
+- The red alert for a failed print ends when the plate is cleared, here or anywhere else. A tap no longer dismisses it.
+
+The display never calls Bambuddy itself. Local AI's feed has no `printer` card, so Clear plate needs the Pi Hub connection.
+
 Captures: `/hub/show localai-ask-<needs|running|health|today|next|weather>`, `localai-image[-<0-5>]`,
 `localai-approvals`; Judge it: `lab-judge` (strip 1), `lab-judge-<n>` (page n), `lab-judge-send` (the last page). With
 no judge card the sheet says "Nothing to judge right now."

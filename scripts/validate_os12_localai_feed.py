@@ -257,10 +257,42 @@ def validate(repo: Path) -> None:
     forbid(fetch, "code < 500", "a 5xx body is not skipped")
     need(fetch, 'const char* words = why["error"] | "";\n                if (!words[0]) words = why["detail"] | "";',
          "error first, then a string detail (a 422 detail list is ignored)")
+    validate_clear_plate(hub, feed)
     validate_pair_choice(hub, web, (repo / "include/web_pages.h").read_text(encoding="utf-8"),
                          (repo / "web/app.js").read_text(encoding="utf-8"))
     print("PASS: OS12 Local AI cards (smoke test, service, routes without secrets, pinned TLS with backoff, calm card, Judge it,"
           " pairing with Pi Hub or Local AI)")
+
+
+def validate_clear_plate(hub: str, feed: str) -> None:
+    """Clear plate asks first, is sent once by one tap, and says how it went (rules: the layout and feed smoke tests)."""
+    if hub.count("workshopLocalAiFeedClearPrinter()") != 1:
+        raise ValidationError("Clear plate must be sent from exactly one place")
+    touch = block(hub, "static bool wtClearTouch(const wsm::Screen& s, int16_t x, int16_t y) {")
+    need(touch, "wtl::clearTap(g_wtClear, hit == wtl::PromptHit::Confirm, millis(), wtClearOffered(wtPrint())) &&\n"
+                "      !workshopLocalAiFeedClearPrinter()", "sent only by the question's own button, while the plate still waits")
+    for gone in ("bambuddyClear", ":8000", "clear-plate", "hms/clear"):
+        forbid(hub, gone, "the display never calls Bambuddy itself")
+    forbid(hub, "Tap to dismiss", "a tap on a failed print asks; it dismisses nothing")
+    need(block(hub, "static bool wtClearOffered(const WtPrint& w) {"),
+         "!w.active && workshop::localai::plateWaits(workshopLocalAiFeedPlate())", "offered only while the plate waits and nothing prints")
+    home = block(hub, "static bool wtHomeTouch(int16_t x, int16_t y) {")
+    printer = block(hub, "static bool wtPrinterTouch(int16_t x, int16_t y, bool longPress) {")
+    for name, body in (("Home", home), ("Printer", printer)):
+        need(body, "if (wtl::clearShown(g_wtClear)) return wtClearTouch(s, x, y);", f"the question owns {name}'s touches")
+        need(body, "wtl::clearAsk(g_wtClear, millis());", f"{name} asks first")
+    if home.find("wtCalmShown()") > home.find("clearShown(g_wtClear)"):
+        raise ValidationError("a tap that wakes the calm screen never reaches the question")
+    need(block(hub, "static bool wtStopHoldTrack(int16_t x, int16_t y, wsm::Rect& drawn)"), "!wtl::clearShown(g_wtClear)",
+         "Stop can't be held through the question")
+    need(block(hub, "static void setPage(ScreenState s) {"), "  wtClearLeft();", "any navigation away closes the question")
+    run = block(feed, "void runClear() {")
+    if feed.count('"/api/display/printer/clear"') != 1 or run.count("getJson(") != 1:
+        raise ValidationError("one Clear plate request per tap: no retry")
+    need(run, "const bool ok = lai::clearAccepted(g_lastCode);", "cleared only on the service's yes")
+    need(run, "lai::clearWords(words, sizeof(words), g_lastCode, g_requestSent, error, requestLabel());", "why not, or that it isn't known")
+    need(block(feed, "bool workshopLocalAiFeedClearPrinter() {"), "g_snap.configured && !g_clear.busy", "one at a time")
+    need(block(feed, "bool somethingWaits() {"), "g_clearPending", "the long poll gives way to Clear plate")
 
 
 def validate_pair_choice(hub: str, web: str, pages: str, app_js: str) -> None:

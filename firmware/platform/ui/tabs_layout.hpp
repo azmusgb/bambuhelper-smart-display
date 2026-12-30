@@ -615,11 +615,68 @@ inline Rect holdItemTouch(Screen s, View id, uint8_t runtimeCount, uint8_t scrol
 }
 
 // ---------------------------------------------------------------------------
-// Consent prompts (Local AI): the More dialog card and buttons, no tab bar.
+// Clear plate: the question in the More dialog card. Two buttons while it asks; one, Close, when it was refused.
 // ---------------------------------------------------------------------------
 
+static const int kPromptTextY = 48, kPromptLineH = 22;  // the words, from the card's top
+static const uint8_t kPromptLines = 4;
 inline Rect promptCancelRect(Screen s) { return more::dialogCancelRect(s); }
 inline Rect promptAllowRect(Screen s) { return more::dialogConfirmRect(s); }
+inline Rect promptCloseRect(Screen s) {
+  const Rect a = promptCancelRect(s);
+  return makeRect(a.x, a.y, promptAllowRect(s).right() - a.x, a.h);
+}
+enum class PromptHit : uint8_t { None, Cancel, Confirm };
+inline PromptHit promptHit(Screen s, bool asking, int x, int y) {
+  if (!asking) return promptCloseRect(s).contains(x, y) ? PromptHit::Cancel : PromptHit::None;
+  if (promptCancelRect(s).contains(x, y)) return PromptHit::Cancel;
+  return promptAllowRect(s).contains(x, y) ? PromptHit::Confirm : PromptHit::None;
+}
+
+// The question's rules. Bambuddy may start the next queued print as soon as the plate is cleared, so it is sent only by
+// a tap on Clear plate, once, while the plate still waits; a refusal can only be closed, never sent again from here.
+enum class ClearStep : uint8_t { None, Ask, Sending, Failed };
+struct ClearPlate {
+  ClearStep step;
+  uint32_t atMs;  // when this step began
+  ClearPlate() : step(ClearStep::None), atMs(0) {}
+};
+static const uint32_t kClearGuardMs = 600UL;   // a double tap on the card must not land on Clear plate
+static const uint32_t kClearIdleMs = 60000UL;  // a question or a refusal nobody touches closes
+inline bool clearShown(const ClearPlate& c) { return c.step != ClearStep::None; }
+inline void clearAsk(ClearPlate& c, uint32_t now) {
+  if (c.step == ClearStep::Sending) return;
+  c.step = ClearStep::Ask;
+  c.atMs = now;
+}
+// A tap on one of its buttons; true when the request is to be sent now.
+inline bool clearTap(ClearPlate& c, bool confirm, uint32_t now, bool waits) {
+  if (c.step == ClearStep::None || c.step == ClearStep::Sending) return false;
+  if (c.step == ClearStep::Ask && confirm && now - c.atMs < kClearGuardMs) return false;
+  const bool send = c.step == ClearStep::Ask && confirm && waits;
+  c.step = send ? ClearStep::Sending : ClearStep::None;
+  c.atMs = now;
+  return send;
+}
+inline void clearDone(ClearPlate& c, uint32_t now, bool ok) {
+  if (c.step != ClearStep::Sending) return;
+  c.step = ok ? ClearStep::None : ClearStep::Failed;
+  c.atMs = now;
+}
+// Every frame; true when it closed by itself.
+inline bool clearTick(ClearPlate& c, uint32_t now, bool waits) {
+  const bool stale = c.step == ClearStep::Ask && !waits;
+  const bool idle = (c.step == ClearStep::Ask || c.step == ClearStep::Failed) && now - c.atMs >= kClearIdleMs;
+  if (!stale && !idle) return false;
+  c.step = ClearStep::None;
+  return true;
+}
+// Leaving the page closes it; true when a request is on its way, whose answer then comes as a message.
+inline bool clearLeave(ClearPlate& c) {
+  const bool sending = c.step == ClearStep::Sending;
+  c.step = ClearStep::None;
+  return sending;
+}
 
 // ---------------------------------------------------------------------------
 // 12.4.2: Local AI tab overlays. Ask: the header with Done in the chip's place,

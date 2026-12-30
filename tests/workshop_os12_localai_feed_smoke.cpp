@@ -286,6 +286,47 @@ static void checkPiHub() {
   CHECK(ok, "pc_awake fixture kinds match");
 }
 
+// Clear plate is offered only while Pi Hub's own printer card says the plate waits; the card's id says which state it
+// reads ("printer-finished", "printer-failed"), and "-stale" when that reading is old.
+static void checkPlate() {
+  Card c[2] = {};
+  std::strcpy(c[0].kind, "needs"); std::strcpy(c[0].id, "printer-failed");
+  std::strcpy(c[1].kind, "printer"); std::strcpy(c[1].id, "printer-finished");
+  CHECK(plateFrom(c, 2, true) == Plate::Finished, "a finished print waits for the plate");
+  std::strcpy(c[1].id, "printer-failed");
+  CHECK(plateFrom(c, 2, true) == Plate::Failed, "a failed print waits for the plate");
+  CHECK(plateFrom(c, 1, true) == Plate::Unknown, "only the printer's card says so");
+  CHECK(plateFrom(c, 2, false) == Plate::Unknown, "an old feed says nothing");
+  std::strcpy(c[1].id, "printer-finished-stale");
+  CHECK(plateFrom(c, 2, true) == Plate::Unknown, "Pi Hub's old reading of the printer says nothing");
+  const char* gone[] = {"printer-idle", "printer-printing", "printer-paused"};
+  for (const char* id : gone) { std::strcpy(c[1].id, id); CHECK(plateFrom(c, 2, true) == Plate::NotWaiting, id); }
+  const char* unread[] = {"printer-offline", "printer-unknown", "printer-", ""};
+  for (const char* id : unread) { std::strcpy(c[1].id, id); CHECK(plateFrom(c, 2, true) == Plate::Unknown, "a state Pi Hub can't read says nothing"); }
+  CHECK(plateFrom(nullptr, 0, true) == Plate::Unknown, "no cards");
+  CHECK(plateWaits(Plate::Finished) && plateWaits(Plate::Failed) && !plateWaits(Plate::NotWaiting) && !plateWaits(Plate::Unknown), "what waits");
+
+  // The red alert for a failed print ends when the plate is cleared, on this display or anywhere else.
+  bool waited = false;
+  CHECK(!plateCleared(waited, Plate::NotWaiting), "the feed still shows the print from before it failed");
+  CHECK(!plateCleared(waited, Plate::Unknown) && !plateCleared(waited, Plate::Failed), "waiting now");
+  CHECK(!plateCleared(waited, Plate::Unknown), "Pi Hub away: not cleared");
+  CHECK(plateCleared(waited, Plate::NotWaiting) && !waited, "it waited, and no longer does");
+
+  // How a Clear plate request went, in words. Never "cleared" without the service's yes, and a request that was sent
+  // and got no answer may have worked.
+  char w[96];
+  CHECK(clearAccepted(200) && clearAccepted(202) && !clearAccepted(0) && !clearAccepted(409) && !clearAccepted(502), "only a 2xx is a yes");
+  clearWords(w, sizeof(w), 409, true, "The printer is busy with another command.", "Pi Hub");
+  CHECK(!std::strcmp(w, "The printer is busy with another command."), "the service's own words");
+  clearWords(w, sizeof(w), 0, true, "Pi Hub answered HTTP 0.", "Pi Hub");
+  CHECK(!std::strcmp(w, "Pi Hub didn't say if it worked. Check the printer before you try again."), "sent, no answer: unknown");
+  clearWords(w, sizeof(w), 0, false, "Waiting for Wi-Fi.", "Pi Hub");
+  CHECK(!std::strcmp(w, "Waiting for Wi-Fi."), "never sent: why not");
+  clearWords(w, sizeof(w), 0, false, "", "Pi Hub");
+  CHECK(!std::strcmp(w, "Nothing was sent."), "never empty");
+}
+
 int main() {
   CHECK(nextDelayMs(0) == 60000UL, "a minute after an answer");
   CHECK(nextDelayMs(1) == 120000UL && nextDelayMs(2) == 240000UL && nextDelayMs(3) == 480000UL, "doubling backoff");
@@ -392,6 +433,7 @@ int main() {
   checkNeedsAndLab();
   checkPiHub();
   checkHomeTop();
+  checkPlate();
   std::printf("localai-feed smoke: %s (%d checks)\n", failures ? "FAIL" : "PASS", checks);
   return failures ? 1 : 0;
 }

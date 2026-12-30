@@ -42,7 +42,8 @@ LAB_MARKER = "static wlab::LabJudge g_wtJudge;"
 NAMESPACE_END = "\n} // namespace\n"
 SET_PAGE = "static void setPage(ScreenState s) {\n"
 SET_PAGE_LEAVE = ("static void wtJudgeLeft();  // 26 Oct 2026: leaving closes the Judge it sheet (lab_judge.cppfrag)\n"
-                  + SET_PAGE + "  wtJudgeLeft();\n")
+                  "static void wtClearLeft();  // and the Clear plate question (tabs_pages.cppfrag)\n"
+                  + SET_PAGE + "  wtJudgeLeft();\n  wtClearLeft();\n")
 CATALOG_LAB_ANCHOR = '    {"id":"workshop","label":"Local AI","group":"Primary"},\n'
 CATALOG_LAB = ('    {"id":"lab-judge","label":"Judge it","group":"Primary"},\n'
                '    {"id":"lab-judge-send","label":"Judge it - Send","group":"Primary"},\n')

@@ -639,6 +639,63 @@ void checkFirstScreenAndHeader(Screen s, const char* o) {
   }
 }
 
+// Clear plate: the display asks before it sends, sends once, and says how it went. Bambuddy may start the next queued
+// print as soon as the plate is cleared, so nothing here may send by itself, twice, or on the tap that opened the question.
+void checkClearPlate() {
+  const char* o = "clear plate";
+  ClearPlate c;
+  check(!clearShown(c) && !clearTap(c, true, 1000, true), "nothing asked: nothing to confirm", o);
+  clearAsk(c, 1000);
+  check(clearShown(c) && c.step == ClearStep::Ask, "a tap asks", o);
+  check(!clearTap(c, true, 1000 + kClearGuardMs - 1, true) && c.step == ClearStep::Ask, "a double tap doesn't confirm", o);
+  check(!clearTap(c, false, 9000, true) && !clearShown(c), "Cancel sends nothing", o);
+
+  clearAsk(c, 1000);
+  check(!clearTap(c, true, 9000, false) && !clearShown(c), "the plate stopped waiting while it was asked: nothing is sent", o);
+
+  clearAsk(c, 1000);
+  check(clearTap(c, true, 9000, true) && c.step == ClearStep::Sending, "Clear plate sends", o);
+  check(!clearTap(c, true, 9500, true) && !clearTap(c, false, 9500, true) && c.step == ClearStep::Sending, "one request, whatever is tapped", o);
+  clearAsk(c, 9600);
+  check(c.step == ClearStep::Sending, "no second question while one is on its way", o);
+  check(!clearTick(c, 200000, false) && c.step == ClearStep::Sending, "a request on its way doesn't time out here", o);
+  clearDone(c, 10000, false);
+  check(c.step == ClearStep::Failed && clearShown(c), "a refusal stays up", o);
+  check(!clearTap(c, true, 20000, true) && !clearShown(c), "a refusal only closes: it never sends again", o);
+
+  clearAsk(c, 1000);
+  clearTap(c, true, 9000, true);
+  clearDone(c, 10000, true);
+  check(!clearShown(c), "cleared: the question goes", o);
+  clearDone(c, 10000, false);
+  check(!clearShown(c), "an answer nobody waits for changes nothing", o);
+
+  clearAsk(c, 1000);
+  check(!clearTick(c, 1000 + kClearIdleMs - 1, true) && clearShown(c), "the question waits a minute", o);
+  check(clearTick(c, 1000 + kClearIdleMs, true) && !clearShown(c), "then closes, and nothing is sent", o);
+  clearAsk(c, 1000);
+  check(clearTick(c, 2000, false) && !clearShown(c), "cleared somewhere else: the question goes", o);
+
+  // Leaving the page closes a question or a refusal; a request on its way is still reported.
+  clearAsk(c, 1000);
+  check(!clearLeave(c) && !clearShown(c), "leaving closes the question", o);
+  clearAsk(c, 1000);
+  clearTap(c, true, 9000, true);
+  check(clearLeave(c) && !clearShown(c), "leaving while it sends: the answer comes as a message", o);
+}
+
+// The question's buttons: the kit's 48 px targets, 8 px apart, inside the card, with room for the words above them.
+void checkClearLayout(Screen s, const char* o) {
+  const Rect card = more::dialogCard(s), no = promptCancelRect(s), yes = promptAllowRect(s), shut = promptCloseRect(s);
+  check(kitTarget(no) && kitTarget(yes) && kitTarget(shut), "question buttons at least 48 px", o, no.h, yes.h);
+  check(yes.x - no.right() >= 8, "question buttons 8 px apart", o, yes.x - no.right());
+  check(inside(shut, card) && shut.x == no.x && shut.right() == yes.right(), "Close spans the card", o);
+  check(no.y - (card.y + kPromptTextY) >= kPromptLines * kPromptLineH, "room for the question's words", o, no.y);
+  check(promptHit(s, true, no.x + 4, no.y + 4) == PromptHit::Cancel && promptHit(s, true, yes.x + 4, yes.y + 4) == PromptHit::Confirm, "each button is itself", o);
+  check(promptHit(s, true, card.x + 4, card.y + 4) == PromptHit::None, "the words do nothing", o);
+  check(promptHit(s, false, no.x + 4, no.y + 4) == PromptHit::Cancel && promptHit(s, false, yes.x + 4, yes.y + 4) == PromptHit::Cancel, "a refusal's one button closes", o);
+}
+
 int main() {
   const Screen screens[2] = {more::makeScreen(480, 320), more::makeScreen(320, 480)};
   const char* names[2] = {"landscape 480x320", "portrait 320x480"};
@@ -647,10 +704,12 @@ int main() {
   checkHonestReadings();
   checkInteractive();
   checkDoneAt();
+  checkClearPlate();
   int controls[2] = {0, 0};
   for (int k = 0; k < 2; ++k) {
     checkChrome(screens[k], names[k]);
     checkStop(screens[k], names[k]);
+    checkClearLayout(screens[k], names[k]);
     checkFirstScreenAndHeader(screens[k], names[k]);
     checkCalm(screens[k], names[k]);
     checkPrintCard(screens[k], names[k]);

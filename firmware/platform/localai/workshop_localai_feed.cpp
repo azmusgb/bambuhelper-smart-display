@@ -92,7 +92,9 @@ bool g_feedNow = false;               // the long poll saw news
 bool g_approvalsPending = false;
 char g_decideId[40] = {};
 bool g_decideApprove = false;
-bool g_clearPending = false;          // Clear plate, through Local AI to Bambuddy
+bool g_clearPending = false;          // Clear plate, through the paired service to Bambuddy
+WorkshopLocalAiClear g_clear;
+std::uint32_t g_clearedAtMs = 0;      // when the last one worked (0: none)
 // 26 Oct 2026: Judge it. The sheet is written by the task only while judgeBusy, and read by the UI only when not.
 char g_judgeRun[16] = {};
 bool g_judgeLoadPending = false;
@@ -109,6 +111,7 @@ char* bigBuffer(char*& p, size_t n) {
 bool g_verdictPending = false;
 char g_verdictId[20] = {};            // the request id in g_verdictBody
 int g_lastCode = 0;                   // the last answer's HTTP status (the task's, one request at a time)
+bool g_requestSent = false;           // whether that request left the display (it may have worked without an answer)
 std::uint32_t g_nextBeatAtMs = 0;
 std::uint32_t g_eventsPauseUntilMs = 0;  // after a failed long poll (older Local AI: 404), wait before the next
 char g_sig[24] = {};                  // what the long poll compares
@@ -167,7 +170,7 @@ const char* requestLabel() { return lai::backendInfo(g_requestBackend).label; }
 // The long poll gives way to anything the person is waiting for.
 bool somethingWaits() {
     portENTER_CRITICAL(&g_mux);
-    const bool waits = g_askPending[0] || g_imagePending || g_approvalsPending || g_decideId[0] || g_judgeLoadPending || g_verdictPending;
+    const bool waits = g_askPending[0] || g_imagePending || g_approvalsPending || g_decideId[0] || g_judgeLoadPending || g_verdictPending || g_clearPending;
     portEXIT_CRITICAL(&g_mux);
     return waits;
 }
@@ -186,6 +189,7 @@ bool openRequestTo(WiFiClientSecure& client, lai::Backend backend, const char* a
     g_requestBackend = backend;
     contentLength = 0;
     g_lastCode = 0;
+    g_requestSent = false;
     if (contentType && contentTypeLen) contentType[0] = 0;
     if (WiFi.status() != WL_CONNECTED) { copyText(error, errorLen, "Waiting for Wi-Fi."); if (key) memset(key, 0, 56); return false; }
     IPAddress ip;
@@ -197,6 +201,7 @@ bool openRequestTo(WiFiClientSecure& client, lai::Backend backend, const char* a
         return false;
     }
     const size_t bodyLen = body ? strlen(body) : 0;
+    g_requestSent = true;
     client.printf("%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Workshop-Display/12 ESP32HTTPClient\r\n"
                   "Accept: %s\r\nConnection: close\r\n", method, path, name, accept);
     if (key) { client.printf("%s: %s\r\n", info.keyHeader, key); memset(key, 0, 56); }
@@ -235,11 +240,13 @@ bool openRequestTo(WiFiClientSecure& client, lai::Backend backend, const char* a
             JsonDocument filter;
             filter["error"] = true;
             filter["detail"] = true;  // 31 Oct 2026: Pi Hub (FastAPI) says why in `detail`
+            filter["say"] = true;     // and in `say` when Bambuddy didn't take Clear plate
             JsonDocument why;
             if (!deserializeJson(why, client, DeserializationOption::Filter(filter), DeserializationOption::NestingLimit(4))) {
                 // `error` first; else `detail` when it is a string (FastAPI's 422 `detail` is a list: ignored).
                 const char* words = why["error"] | "";
                 if (!words[0]) words = why["detail"] | "";
+                if (!words[0]) words = why["say"] | "";
                 if (words[0]) lai::copyUtf8(error, errorLen, words);
             }
         }
@@ -694,14 +701,22 @@ void runVerdict() {
     portEXIT_CRITICAL(&g_mux);
 }
 
-// Clear plate: Local AI clears the plate and the printer's errors in Bambuddy (POST /api/display/printer/clear), so the
-// display never holds a Bambuddy credential. Best effort, like the direct call it replaces.
+// Clear plate: the paired service checks the printer, then clears the plate and its errors in Bambuddy
+// (POST /api/display/printer/clear), so the display never holds a Bambuddy credential. One request, one answer: it waits
+// as long as Pi Hub's own Bambuddy calls can take, and an answer that never comes is said to be unknown.
 void runClear() {
-    char error[96] = {};
+    char error[96] = {}, words[96] = {};
     JsonDocument doc;
-    getJson("POST", "/api/display/printer/clear", "{}", doc, error, sizeof(error));
+    getJson("POST", "/api/display/printer/clear", "{}", doc, error, sizeof(error), 25000UL);
+    const bool ok = lai::clearAccepted(g_lastCode);
+    if (!ok) lai::clearWords(words, sizeof(words), g_lastCode, g_requestSent, error, requestLabel());
     portENTER_CRITICAL(&g_mux);
     g_clearPending = false;
+    g_clear.busy = false;
+    g_clear.ok = ok;
+    copyText(g_clear.status, sizeof(g_clear.status), words);
+    ++g_clear.seq;
+    if (ok) { g_clearedAtMs = millis() | 1UL; g_feedNow = true; }
     finishJob();
     portEXIT_CRITICAL(&g_mux);
 }
@@ -917,7 +932,9 @@ void workshopLocalAiFeedLoop() {
             case Job::LabJudge:
                 g_judgeLoadPending = false; g_extras.judgeBusy = false; g_extras.judgeOk = false; g_extras.judgeCode = 0;
                 copyText(g_extras.judgeStatus, sizeof(g_extras.judgeStatus), "Could not start the request."); ++g_extras.judgeSeq; break;
-            case Job::Clear: g_clearPending = false; break;
+            case Job::Clear:
+                g_clearPending = false; g_clear.busy = false; g_clear.ok = false;
+                copyText(g_clear.status, sizeof(g_clear.status), "Nothing was sent. Try again."); ++g_clear.seq; break;
             case Job::Heartbeat: g_nextBeatAtMs = now + lai::kHeartbeatMs; break;
             case Job::Events: g_eventsPauseUntilMs = now + 10000UL; break;
             case Job::Pair: g_pairCode[0] = 0; g_extras.pairBusy = false; copyText(g_extras.pairStatus, sizeof(g_extras.pairStatus), "Could not start pairing."); ++g_extras.pairSeq; break;
@@ -1137,10 +1154,27 @@ bool workshopLocalAiFeedJudgeSend(const char* body, const char* requestId) {
 
 bool workshopLocalAiFeedClearPrinter() {
     portENTER_CRITICAL(&g_mux);
-    const bool ok = g_snap.configured;
-    if (ok) g_clearPending = true;
+    const bool ok = g_snap.configured && !g_clear.busy;
+    if (ok) g_clearPending = g_clear.busy = true;
     portEXIT_CRITICAL(&g_mux);
     return ok;
+}
+
+WorkshopLocalAiClear workshopLocalAiFeedClearState() {
+    portENTER_CRITICAL(&g_mux);
+    const WorkshopLocalAiClear c = g_clear;
+    portEXIT_CRITICAL(&g_mux);
+    return c;
+}
+
+lai::Plate workshopLocalAiFeedPlate() {
+    const std::uint32_t now = millis();
+    portENTER_CRITICAL(&g_mux);
+    // Just cleared: Pi Hub's own reading of the printer may still be the one from before.
+    const bool settling = g_clearedAtMs && now - g_clearedAtMs < lai::kClearSettleMs;
+    const lai::Plate p = lai::plateFrom(g_snap.cards, g_snap.count, !settling && lai::fresh(now, g_snap.lastSuccessAtMs));
+    portEXIT_CRITICAL(&g_mux);
+    return p;
 }
 
 bool workshopLocalAiFeedPair(const char* address, const char* code, lai::Backend backend) {

@@ -357,6 +357,39 @@ inline void weatherShort(char* out, size_t len, const char* text) {
   snprintf(out, len, sky[0] ? "%.*s\xC2\xB0 %s" : "%.*s\xC2\xB0", (int)(deg - num), num, sky);
 }
 
+// Whether the printer waits for its plate to be cleared, from Pi Hub's printer card: its id names the state it reads, and
+// Pi Hub says finished or failed only while Bambuddy waits for the plate. Unknown for an old feed, an old reading
+// ("-stale"), a printer Pi Hub can't read, or no such card.
+enum class Plate : uint8_t { Unknown = 0, NotWaiting, Finished, Failed };
+inline Plate plateFrom(const Card* cards, uint8_t n, bool isFresh) {
+  for (uint8_t i = 0; cards && isFresh && i < n; ++i) {
+    if (strcmp(cards[i].kind, "printer") != 0) continue;
+    const char* id = cards[i].id;
+    if (!strcmp(id, "printer-finished")) return Plate::Finished;
+    if (!strcmp(id, "printer-failed")) return Plate::Failed;
+    if (!strcmp(id, "printer-idle") || !strcmp(id, "printer-printing") || !strcmp(id, "printer-paused")) return Plate::NotWaiting;
+    return Plate::Unknown;
+  }
+  return Plate::Unknown;
+}
+inline bool plateWaits(Plate p) { return p == Plate::Finished || p == Plate::Failed; }
+// True once when a plate that waited no longer does: cleared here, in Pi Hub or in Bambuddy. `waited` is the caller's.
+inline bool plateCleared(bool& waited, Plate now) {
+  if (plateWaits(now)) waited = true;
+  if (!waited || now != Plate::NotWaiting) return false;
+  waited = false;
+  return true;
+}
+
+// How a Clear plate request went. `code` is its HTTP status (0: no answer), `sent` whether it left the display. Sent and
+// not answered is not a failure: it may have worked, so nobody is told to just try again.
+static const uint32_t kClearSettleMs = 45000UL;  // Pi Hub reads the printer every 30 s
+inline bool clearAccepted(int code) { return code >= 200 && code <= 299; }
+inline void clearWords(char* out, size_t len, int code, bool sent, const char* why, const char* service) {
+  if (sent && !code) snprintf(out, len, "%s didn't say if it worked. Check the printer before you try again.", service);
+  else copyUtf8(out, len, why && why[0] ? why : "Nothing was sent.");
+}
+
 // 12.6: messages Local AI leaves for the display (feed v2 `messages`): a banner, maybe a chime, maybe one action.
 static const uint8_t kMaxMessages = 4;
 static const size_t kMessageTextLen = 124;

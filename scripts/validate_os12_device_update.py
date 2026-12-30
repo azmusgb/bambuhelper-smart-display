@@ -32,8 +32,6 @@ def read(path: Path) -> str:
 PI_ADDRESS_SITES = (
     ("firmware/platform/localai/workshop_localai_feed_core.hpp", r'kPiHub = \{"Pi Hub", "[^"]*", "[^"]*", "([0-9.]+)"',
      "Pi Hub feed default"),
-    ("firmware/platform/ui/tabs_pages.cppfrag", r'client\.connect\("([0-9.]+)", 8000\)', "port-8000 client"),
-    ("firmware/platform/ui/tabs_pages.cppfrag", r"Host: ([0-9.]+):8000", "port-8000 Host header"),
     ("apply_workshop_os12_localai_feed.py", r"LOCAL_AI_PAIR_ADDRESS=\{pihub:'([0-9.]+)'", "portal pairing default"),
     ("scripts/configure_localai_feed.py", r'"pihub": \("([0-9.]+)"', "configure_localai_feed default"),
     ("scripts/run_os12_ux_local.sh", r"X2D_BRIDGE_URL:-http://([0-9.]+):8091/", "camera bridge default"),

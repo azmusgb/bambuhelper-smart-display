@@ -141,8 +141,18 @@ bool workshopLocalAiFeedDecide(const char* id, bool approve);
 bool workshopLocalAiFeedJudgeLoad(const char* run);
 bool workshopLocalAiFeedJudgeSheet(workshop::lab::Sheet* out);
 bool workshopLocalAiFeedJudgeSend(const char* body, const char* requestId);
-// Clear plate through Local AI (which clears the plate and printer errors in Bambuddy); false when Local AI isn't set up.
+// Clear plate through the paired service, which checks the printer's state, then clears the plate and its errors in
+// Bambuddy. Sent once, never again by itself; false (nothing sent) when not set up or one is already on its way.
+struct WorkshopLocalAiClear {
+    bool busy{false};
+    bool ok{false};          // the last one: the service said yes
+    std::uint32_t seq{0};    // counts finished requests
+    char status[96]{};       // why the last one didn't go through
+};
 bool workshopLocalAiFeedClearPrinter();
+WorkshopLocalAiClear workshopLocalAiFeedClearState();
+// Whether the plate waits to be cleared, from the last fresh feed (workshop::localai::plateFrom).
+workshop::localai::Plate workshopLocalAiFeedPlate();
 // 12.7: pairs with Local AI at `address` with the 6-digit code it shows (Services › Workshop display › Pair display);
 // on success the settings are saved as by the portal. False when the address or code is not acceptable, or busy.
 // 31 Oct 2026: or with Pi Hub (backend PiHub), the same way: its CA, its certificate name, its key.
