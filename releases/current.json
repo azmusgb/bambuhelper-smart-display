@@ -19,16 +19,7 @@
     "rollbackVersion": "12.9.0",
     "note": "The installer and the device's Stable channel offer Workshop OS 12.9.1. Provenance: the source is main eefaab4. The WS350 has run a CI build of eefaab4 since about 15 Nov 2026, installed through the candidate installer (#286); that build's bytes expired with CI's 7-day artifact retention. These bytes are a re-run of the same CI job on the same commit (Firmware run 43797627036, attempt 2, 24 Nov 2026): the source matches what the display runs, but the bytes are not proven identical to those on the device. On 24 Nov 2026 the owner chose this over the exact-artifact promotion rule in docs/DEVICE_NATIVE_UPDATES.md, with nine days of use on the display as the acceptance evidence. 12.9.1 is 12.9.0 plus honest readings (stale telemetry is no longer shown as current: no temperature drawn as 0, no 'Ready' without a recent report that says idle, no assumed 1000 g spool for an AMS tray) and the portal Online update fix (#286: the portal drives Workshop OS's own updater), with the other changes on main since 076c460 (the reserved Pi address 10.0.0.80 for the updater and camera bridge, Archivo display text with no text under 14 px). Workshop OS 12.9.0 is the immediate rollback; 12.8.0, 12.7.1, 12.4.4, v11.19.1 and Smart Home v7.2 stay as older ones."
   },
-  "candidate": {
-    "version": "12.3.9",
-    "branch": "fix/ws350-glance-legibility-12-3-9",
-    "name": "Workshop OS 12.3.9 Glance and Legibility",
-    "purpose": "Touchscreen fixes from a UX critique of the 12.3.8 device captures, judged at arm's length. While a print runs, Home and Printer > Status show the percentage in a 48 px font with time left and the done-at time beside it, in one layout for both cards. The done-at time is fixed when the printer's estimate changes, so every screen shows the same time and it no longer ticks. Row values, stepper values, button labels and toasts are 14 px when they fit (10 px before), and the calm idle status line is 19 px. A not-set-up reason is grey instead of amber, an off switch keeps a visible outline, the smart-plug reason fits ('No smart plug') and temperatures say °C. Printer > Camera drops its control row: the picture runs from the header to the tab bar (a 16:9 frame at 394x222 instead of 314x177) and Pause/Resume is a header button. Re-test: scripts/accept_os12_retest_12_3_9.py.",
-    "pullRequest": 198,
-    "status": "physical-acceptance-required",
-    "exactHeadCi": "required",
-    "physicalAcceptance": "required"
-  },
+  "candidate": null,
   "mainState": {
     "version": "12.3.8",
     "commit": "ffebf46263b367932e479024dca94564c39f3717",
