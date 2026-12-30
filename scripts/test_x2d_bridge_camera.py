@@ -1049,6 +1049,19 @@ class WaitingIsNotPlayingTests(unittest.TestCase):
         self.assertIn("g_wsPictureRedraw.drew(wsPictureWaiting())", pages)
         self.assertNotIn("g_wsPictureWasWaiting", pages)
 
+    def test_camera_words_name_what_to_check_now(self) -> None:
+        """The camera comes from the Pi over the printer's LAN stream; no hint sends anyone to the Mac or an X2D."""
+        import apply_workshop_os12_x2d_viewer_polish as polish
+        hint = patch.ASYNC_BLOCK[patch.ASYNC_BLOCK.index("workshop_x2d_wait_hint(void) {"):]
+        hint = hint[:hint.index("\n}\n")]
+        self.assertIn("LAN Only Liveview", hint)
+        self.assertIn("LAN Only Liveview", polish.CAMERA_HINT_NEW)
+        shown = [hint, polish.ROW_LABEL_NEW, polish.PAGE_TITLE_NEW, polish.CAMERA_HINT_NEW, patch.SMART_HUB_MEDIA_HINT_REPLACEMENT,
+                 patch.SMART_HUB_IDLE_HINT_REPLACEMENT, patch.SMART_HUB_ACTIVE_HINT_REPLACEMENT]
+        for words in shown:
+            for old in ("Mac", "Bambu Studio", '"X2D', "X2D camera", "X2D Live"):
+                self.assertNotIn(old, words)
+
 
 if __name__ == "__main__":
     unittest.main()

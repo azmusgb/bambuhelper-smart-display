@@ -67,8 +67,8 @@ a file without it means Local AI, so existing displays are unchanged.
 
 **Pair with Pi Hub:**
 1. On Pi Hub, open **System › Workshop display › Pair display**. It shows a 6-digit code for 10 minutes.
-2. On the display's pairing screen (**Local AI tab › Local AI connection**) or in the Local Portal (**More › Local AI
-   on the display**), choose **Pi Hub** and type the code.
+2. On the display's pairing screen (**Local AI tab › Connection**) or in the Local Portal (**More › Display
+   connection**), choose **Pi Hub** and type the code.
 3. The display reads Pi Hub's CA from `http://10.0.0.80/home-ca.crt`, sends the code over HTTPS pinned to it (name
    `home.home.arpa`) and saves the new key, which starts `hubd_`, with the CA.
 
@@ -94,8 +94,8 @@ Captures: `/hub/show localai-pairhub` (the pairing screen with Pi Hub chosen), `
 ## Set up (once)
 
 **Since 12.7: pair.** In Local AI, open **Services › Workshop display › Pair display**; it shows a 6-digit code for
-10 minutes. Type it on the display (**Local AI tab › Local AI connection**) or in the Local Portal (**More › Local AI
-on the display**). The display reads Local AI's CA over plain HTTP, sends the code over HTTPS pinned to it, and saves
+10 minutes. Type it on the display (**Local AI tab › Connection**) or in the Local Portal (**More › Display
+connection**). The display reads Local AI's CA over plain HTTP, sends the code over HTTPS pinned to it, and saves
 the new display key with the CA. Pairing again replaces the key (Local AI stops recognising the old one at once; while its sign-in is report-only, an unrecognised caller is still only reported); **Unpair** in the
 portal forgets it on the display.
 

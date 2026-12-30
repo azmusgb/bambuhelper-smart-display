@@ -299,7 +299,12 @@ def validate_pair_choice(hub: str, web: str, pages: str, app_js: str) -> None:
     need(draw, '"In Pi Hub: System, Workshop display, Pair display. Then type its code here."', "Pi Hub's steps")
     need(draw, '"In Local AI: Services, Workshop display, Pair display. Then type its code here."', "Local AI's steps, unchanged")
     need(draw, 'snprintf(line, sizeof(line), "%s at %s", info.label, address);', "the address line names the chosen service")
-    forbid(draw, '"Pair with Local AI"', "no fixed Local AI header in the overlay (the tab's row keeps its words)")
+    # 30 Dec 2026: the display pairs with Pi Hub or Local AI, so no words outside the chooser name just one of them.
+    for old in ('"Pair with Local AI"', "Tap to pair with Local AI", "Pair the display with Local AI", "Local AI didn't answer", "Asking Local AI"):
+        forbid(hub, old, "the connection's words fit Pi Hub and Local AI")
+    need(hub, '"Pair this display"', "the connection row asks to pair")
+    need(hub, '"%s didn\'t answer"', "Judge it names the service that didn't answer")
+    forbid(pages, "Local AI on the display", "the portal panel is named for the connection")
     address = block(hub, "static void wtPairAddress(char* out, size_t len) {")
     need(address, "workshopLocalAiFeedBackend() == g_wtPairBackend", "the saved address only for the saved service")
     need(address, "lai::backendInfo(g_wtPairBackend).defaultAddress", "else the chosen service's usual address")

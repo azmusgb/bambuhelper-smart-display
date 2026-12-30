@@ -101,6 +101,12 @@ static void wtJudgeStartPage() {
   u.first = 0;
 }
 
+// Why a read or a send failed: the service's own words, else which service (Pi Hub or Local AI) didn't answer.
+static void wtJudgeWhy(char* out, size_t len, const char* said) {
+  if (said[0]) strlcpy(out, said, len);
+  else snprintf(out, len, "%s didn't answer", workshop::localai::backendInfo(workshopLocalAiFeedBackend()).label);
+}
+
 static void wtJudgeRequest() {
   WtJudgeUi& u = g_wtJudgeUi;
   u.polledAt = millis();
@@ -108,7 +114,7 @@ static void wtJudgeRequest() {
   if (workshopLocalAiFeedJudgeLoad(u.run) || (wlab::validRun(u.run) && workshopLocalAiFeedStatus().configured)) { u.loading = true; return; }
   u.loading = false;
   u.loadFailed = true;
-  strlcpy(u.error, wlab::validRun(u.run) ? "Pair the display with Local AI" : "Nothing to judge right now.", sizeof(u.error));
+  strlcpy(u.error, wlab::validRun(u.run) ? "Pair this display first" : "Nothing to judge right now.", sizeof(u.error));
 }
 
 static void wtJudgeOpen(const workshop::localai::Card& c, bool fromHome) {
@@ -220,7 +226,7 @@ static __attribute__((noinline)) void wtJudgeTick() {
         }
       } else {
         u.loadFailed = true;
-        strlcpy(u.error, e.judgeStatus[0] ? e.judgeStatus : "Local AI didn't answer", sizeof(u.error));
+        wtJudgeWhy(u.error, sizeof(u.error), e.judgeStatus);
         if (e.judgeCode == 409) {  // the judge card moved on (a new run, or nothing to judge): no sheet to send
           g_wtJudge.clear();
           u.page = u.first = 0;
@@ -238,7 +244,7 @@ static __attribute__((noinline)) void wtJudgeTick() {
       } else {
         g_wtJudge.sendFailed();  // the same draft sent again keeps its id
         u.sendFailed = !wtJudgeUp();
-        strlcpy(u.error, e.judgeStatus[0] ? e.judgeStatus : "Local AI didn't answer", sizeof(u.error));
+        wtJudgeWhy(u.error, sizeof(u.error), e.judgeStatus);
         if (e.verdictCode == 409) wtJudgeRequest();  // "This print has changed. Open it again.": read it again
       }
     }
@@ -274,7 +280,7 @@ static void wtJudgeSend() {
   u.waitingSince = millis();  // the phone counts its 2 minutes from Send
   if (!workshopLocalAiFeedJudgeSend(g_wtJudgeBody, g_wtJudge.requestId)) {
     g_wtJudge.sendFailed();
-    strlcpy(u.error, workshopLocalAiFeedStatus().configured ? "Local AI is busy; try again" : "Pair the display with Local AI", sizeof(u.error));
+    strlcpy(u.error, workshopLocalAiFeedStatus().configured ? "Still busy. Try again." : "Pair this display first", sizeof(u.error));
   }
 }
 
@@ -329,7 +335,7 @@ static void wtJudgeDrawStatus(const wlab::Box& b) {
   bool check = false, photos = st != wlab::State::Empty && st != wlab::State::PhoneOnly;
   switch (st) {
     case wlab::State::Empty:
-      text = u.loading ? "Asking Local AI..." : u.error[0] ? u.error : "Nothing to judge right now.";
+      text = u.loading ? "Loading..." : u.error[0] ? u.error : "Nothing to judge right now.";
       color = u.loading ? OS12V_MUTED : OS12V_AMBER;
       break;
     case wlab::State::PhoneOnly: text = g_wtJudge.s.reason; break;

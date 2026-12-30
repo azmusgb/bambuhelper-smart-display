@@ -140,6 +140,7 @@ void checkTree(const char* o) {
     check(itemCount(w, 0) == w.itemCount && itemCount(w, 3) == w.itemCount + 2 && itemCount(w, 99) == w.itemCount + kMaxAiRows - 1, "Local AI rows: at least one, at most six", o);
     // 30 Dec 2026: Ask, Latest image and Approvals are gone: the touchscreen is for printing.
     check(w.items[1].id == ItemId::WsPair, "after the cards, the connection", o);
+    check(!strcmp(w.items[1].label, "Connection"), "the connection row fits Pi Hub and Local AI", o);
     check(item(w, 2, 3).id == ItemId::WsAiCard && item(w, 3, 3).id == w.items[1].id && item(w, itemCount(w, 3) - 1, 3).id == w.items[w.itemCount - 1].id, "cards, then the tools in order", o);
     check(headIndex(w, 2, 3) == 2 && headIndex(w, 3, 3) == 0, "card index", o);
   }

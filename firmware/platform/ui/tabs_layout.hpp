@@ -136,7 +136,7 @@ static const ItemSpec kPrinterControlItems[] = {
 // are none), then the workshop tools that used to be the whole tab.
 static const ItemSpec kWorkshopSetupItems[] = {
   {ItemId::WsAiCard, ItemKind::Row, RowKind::Nav, false, "Local AI"},  // a tap: localai::cardTap
-  {ItemId::WsPair, ItemKind::Row, RowKind::Nav, false, "Local AI connection"},  // 12.7
+  {ItemId::WsPair, ItemKind::Row, RowKind::Nav, false, "Connection"},  // 12.7
   // 24 Oct 2026: no "Filament inventory · Not set up" row. Filament Inventory is retired; spools are in Bambuddy and
   // reach this tab as Local AI's Materials card.
   {ItemId::WsTimer, ItemKind::Row, RowKind::Action, false, "Timer"},
@@ -146,7 +146,7 @@ static const ItemSpec kWorkshopSetupItems[] = {
 
 static const ItemSpec kWorkshopInventoryItems[] = {
   {ItemId::WsAiCard, ItemKind::Row, RowKind::Nav, false, "Local AI"},  // a tap: localai::cardTap
-  {ItemId::WsPair, ItemKind::Row, RowKind::Nav, false, "Local AI connection"},  // 12.7
+  {ItemId::WsPair, ItemKind::Row, RowKind::Nav, false, "Connection"},  // 12.7
   {ItemId::WsInventory, ItemKind::Row, RowKind::Action, false, "Filament inventory"},
   {ItemId::WsReadiness, ItemKind::Row, RowKind::Info, false, "Print readiness"},
   {ItemId::WsLoaded, ItemKind::Row, RowKind::Info, false, "Loaded spools"},
@@ -198,7 +198,7 @@ inline const ViewSpec& view(View id) {
   return kViews[i < kViewCount ? i : 0];
 }
 
-// The most Local AI cards the tab lists (Local AI sends at most six; the image card is not shown).
+// The most Local AI cards the tab lists (a feed sends at most six).
 static const uint8_t kMaxAiRows = 6;
 
 // Rows a head-repeating view gives its first item: the runtime count, at least one, at most kMaxAiRows.

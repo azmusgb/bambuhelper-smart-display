@@ -75,13 +75,14 @@ class ViewerPolishTests(unittest.TestCase):
             "layout": (root / "include/workshop_more_layout.hpp").read_text(encoding="utf-8"),
         }
 
-    def test_names_the_video_page_x2d_camera(self) -> None:
+    def test_names_the_video_page_for_the_printers_camera(self) -> None:
         td, root = self.make_repo()
         with td:
             polish.apply(root)
             layout = self.read(root)["layout"]
-            self.assertIn('"X2D camera", PageId::VideoTest', layout)
-            self.assertIn('PageLayout::Video, "X2D camera",', layout)
+            self.assertIn('"Printer camera", PageId::VideoTest', layout)
+            self.assertIn('PageLayout::Video, "Printer camera",', layout)
+            self.assertNotIn("X2D camera", layout)
             self.assertNotIn('"Video test"', layout)
 
     def test_refused_launch_is_audible(self) -> None:

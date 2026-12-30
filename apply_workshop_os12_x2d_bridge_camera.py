@@ -116,14 +116,14 @@ HEADER_METHOD_ANCHOR = "  void renderLatestCameraFrame(uint32_t nowMs);\n"
 HEADER_METHOD_ADDITION = "  void renderX2dBridgeFrame(uint32_t nowMs);\n"
 
 SMART_HUB_MEDIA_HINT_ANCHOR = 'strlcpy(v.value, "Motion check", sizeof(v.value));'
-SMART_HUB_MEDIA_HINT_REPLACEMENT = 'strlcpy(v.value, "X2D camera", sizeof(v.value));'
+SMART_HUB_MEDIA_HINT_REPLACEMENT = 'strlcpy(v.value, "Printer camera", sizeof(v.value));'
 SMART_HUB_DEMO_START_ANCHOR = 'if(!media.playMjpeg("demo-video",millis()))g_wsVideoStartFailed=true;'
 SMART_HUB_X2D_START_REPLACEMENT = 'if(!media.playMjpeg("x2d-bridge",millis()))g_wsVideoStartFailed=true;'
 SMART_HUB_IDLE_HINT_ANCHOR = '"Go back and open Video test again to retry."'
-SMART_HUB_IDLE_HINT_REPLACEMENT = '"Check Wi-Fi and the Mac bridge, then try again."'
+SMART_HUB_IDLE_HINT_REPLACEMENT = '"Check Wi-Fi and the Pi, then try again."'
 SMART_HUB_ACTIVE_HINT_ANCHOR = '"Moving shapes check the screen refresh."'
 # Drawn once under the camera viewport; the first decoded frame covers it.
-SMART_HUB_ACTIVE_HINT_REPLACEMENT = '"Waiting for X2D camera frames"'
+SMART_HUB_ACTIVE_HINT_REPLACEMENT = '"Waiting for the camera"'
 # The canonical build (apply_workshop_os12_more_overhaul.py) already keeps the
 # full-screen sprite off a running video; the overlay only requires it.
 SMART_HUB_COMPOSITOR_ANCHOR = "const bool buffered = !directVideoViewer && hubEnsureFrame();"
@@ -224,8 +224,8 @@ static size_t x2dFetchOnce(uint8_t* dest) {
 extern "C" const char* workshop_x2d_wait_hint(void) {
   if (gX2dPublishedBytes) return nullptr;
   const int status = gX2dLastHttpStatus;
-  if (status == 503) return "No picture: open Live View in Bambu Studio on the Mac.";
-  if (status < 0) return "The Mac's camera bridge isn't answering. Is the Mac awake?";
+  if (status == 503) return "No picture. Is LAN Only Liveview on at the printer?";
+  if (status < 0) return "The camera bridge isn't answering. Check the Pi.";
   if (status > 0 && status != 200) return "The camera bridge answered with an error.";
   return nullptr;
 }

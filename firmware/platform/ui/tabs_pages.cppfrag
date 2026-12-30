@@ -562,7 +562,7 @@ static workshop::localai::Card wtAiCard(uint8_t i) {
   c = workshop::localai::Card{};
   strlcpy(c.kind, "status", sizeof(c.kind));
   c.tone = Tone::Info;
-  if (!ai.configured) { strlcpy(c.title, "Not set up", sizeof(c.title)); strlcpy(c.text, "Tap to pair with Local AI", sizeof(c.text)); }
+  if (!ai.configured) { strlcpy(c.title, "Not set up", sizeof(c.title)); strlcpy(c.text, "Tap to pair this display", sizeof(c.text)); }
   else if (ai.lastSuccessAtMs == 0) { strlcpy(c.title, "Connecting", sizeof(c.title)); strlcpy(c.text, ai.status, sizeof(c.text)); }
   else { strlcpy(c.title, "Not answering", sizeof(c.title)); strlcpy(c.text, ai.status, sizeof(c.text)); c.tone = Tone::Warning; }
   return c;
@@ -2284,7 +2284,7 @@ static void wtWorkshopRow(wtl::ItemId id, const WorkshopInventoryRuntimeSnapshot
       break;
     case wtl::ItemId::WsPair: {  // 12.7
       const WorkshopLocalAiFeedStatus ai = workshopLocalAiFeedStatus();
-      if (!ai.configured) { strlcpy(v.value, "Pair with Local AI", sizeof(v.value)); v.valueColor = OS12V_ACCENT; break; }
+      if (!ai.configured) { strlcpy(v.value, "Pair this display", sizeof(v.value)); v.valueColor = OS12V_ACCENT; break; }
       if (!workshop::localai::fresh(millis(), ai.lastSuccessAtMs)) { strlcpy(v.value, ai.lastSuccessAtMs ? "Not answering" : "Connecting", sizeof(v.value)); v.valueColor = OS12V_AMBER; break; }
       strlcpy(v.value, workshopLocalAiFeedExtras().live ? "Connected · live" : "Connected", sizeof(v.value));
       v.valueColor = OS12V_GREEN;
