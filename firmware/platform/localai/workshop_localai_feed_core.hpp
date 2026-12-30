@@ -31,7 +31,7 @@ struct Card {
   char text[kTextLen];
   Tone tone;
   char id[32];    // 12.6 (feed v2): the same while the card means the same thing
-  char ask[10];   // the question a tap asks ("" for none)
+  char ask[10];   // "lab-judge" on a Judge it card, else unused here
   uint32_t at;    // epoch seconds, 0 when not known
   uint8_t percent;  // 12.8: how far a "playing" card is in (or how full a disk is), 0-100; 255 when not given
   char run[16];   // 26 Oct 2026: a lab card's run ("PR-021-01"); the Judge it sheet asks Local AI about it
@@ -106,7 +106,7 @@ inline const BackendInfo& backendInfo(Backend b) {
 inline Backend backendFrom(const char* s) { return s && !strcmp(s, "pihub") ? Backend::PiHub : Backend::LocalAi; }
 inline const char* backendId(Backend b) { return b == Backend::PiHub ? "pihub" : "localai"; }
 
-// Cards the calm screen can draw: text only (the image card needs a picture this screen does not have room for).
+// Cards the display can draw: text only (no image card).
 inline bool shownKind(const char* kind) {
   return kind && (!strcmp(kind, "needs") || !strcmp(kind, "watch") || !strcmp(kind, "running") || !strcmp(kind, "weather") ||
                   !strcmp(kind, "done") || !strcmp(kind, "disk") ||  // 12.6: finished work and the fullest disk
@@ -194,24 +194,6 @@ inline bool validTlsName(const char* s) {
     if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
   }
   return dot;
-}
-
-// 12.4.2: the Local AI tab's ask buttons (GET /api/display/ask?q=...). Local AI answers in at most 200 characters.
-static const size_t kAnswerLen = 208;
-inline bool validQuestion(const char* q) {
-  return q && (!strcmp(q, "needs") || !strcmp(q, "running") || !strcmp(q, "health") ||
-               !strcmp(q, "today") || !strcmp(q, "next") || !strcmp(q, "weather"));  // 12.6
-}
-
-// 12.6: the question a tap on a card asks: the card's own (feed v2), else by its kind; nullptr for none.
-inline const char* askFor(const Card& c) {
-  if (validQuestion(c.ask)) return c.ask;
-  if (!strcmp(c.kind, "needs")) return "needs";
-  if (!strcmp(c.kind, "running")) return "running";
-  if (!strcmp(c.kind, "watch") || !strcmp(c.kind, "disk") || !strcmp(c.kind, "materials") || !strcmp(c.kind, "printer")) return "health";
-  if (!strcmp(c.kind, "done")) return "today";
-  if (!strcmp(c.kind, "weather")) return "weather";
-  return nullptr;
 }
 
 // How much a card's tone matters on Home: bad, attention (needs you), warning (worth a look), busy (work under way),
@@ -326,6 +308,15 @@ inline bool isJudgeCard(const Card& c) {
   return !strcmp(c.kind, "lab") && !strcmp(c.ask, "lab-judge") && c.run[0];
 }
 
+// What a tap on a card of the third tab opens: the Judge it sheet, pairing while nothing is paired, or Printer while its
+// plate waits to be cleared. Nothing else: the row already says all there is, and it draws no chevron.
+enum class CardTap : uint8_t { None = 0, Judge, Pair, Printer };
+inline CardTap cardTap(const Card& c, bool configured, bool plateIsWaiting) {
+  if (isJudgeCard(c)) return CardTap::Judge;
+  if (!strcmp(c.kind, "status") && !configured) return CardTap::Pair;
+  return !strcmp(c.kind, "printer") && plateIsWaiting ? CardTap::Printer : CardTap::None;
+}
+
 // 26 Oct 2026: the printing Home's extra row: the Print lab card while its run prints (busy), else -1 (the row shows
 // the top need as before).
 inline int8_t printingExtraIndex(const Card* cards, uint8_t n) {
@@ -402,10 +393,10 @@ struct Message {
   bool chime;
   Action action;
   uint16_t minutes;  // Timer
-  char page[10];     // Show: localai, image, camera, printer
+  char page[10];     // Show: localai, camera, printer
 };
 inline bool validPage(const char* p) {
-  return p && (!strcmp(p, "localai") || !strcmp(p, "image") || !strcmp(p, "camera") || !strcmp(p, "printer"));
+  return p && (!strcmp(p, "localai") || !strcmp(p, "camera") || !strcmp(p, "printer"));
 }
 // Whether a message is new enough to show: newer than the last shown, and (just after a restart, when nothing has been
 // shown yet) made in the last 2 minutes, so a restart doesn't replay a quarter of an hour of banners.
@@ -415,85 +406,9 @@ inline bool messageIsNew(uint64_t seq, uint64_t lastShown, uint32_t atEpoch, uin
   return atEpoch && nowEpoch && nowEpoch >= atEpoch && nowEpoch - atEpoch <= 120;
 }
 
-// 12.6: approvals the display lists, and may decide when Local AI says so.
-static const uint8_t kMaxApprovals = 4;
-struct Approval {
-  char id[40];
-  char title[64];
-  char risk[8];
-  bool decidable;
-};
-
-// 12.6: the last 6 pictures (feed v2 `images`).
-static const uint8_t kMaxImages = 6;
 // 12.6: the display's heartbeat to Local AI, and how long a long poll may wait.
 static const uint32_t kHeartbeatMs = 300000UL;
 static const uint32_t kEventsHoldMs = 30000UL;
-
-// 12.4.2: the latest image. The display fetches only Local AI's own image route, as a JPEG of at most this size.
-static const size_t kMaxImageBytes = 600UL * 1024UL;
-static const size_t kImagePathLen = 256;
-// Pi Hub's pictures: /api/display/images/<0-5> or /api/display/images/poster, nothing after.
-inline bool hubImagePath(const char* p) {
-  static const char kHub[] = "/api/display/images/";
-  if (!p || strncmp(p, kHub, sizeof(kHub) - 1) != 0) return false;
-  const char* rest = p + sizeof(kHub) - 1;
-  return (rest[0] >= '0' && rest[0] <= '5' && !rest[1]) || !strcmp(rest, "poster");
-}
-inline bool validImagePath(const char* p) {
-  static const char kPrefix[] = "/api/images/view?";
-  static const char kPoster[] = "/api/display/poster?";  // 12.8: what Plex on the Pi is playing, through Local AI
-  if (!p || strlen(p) >= kImagePathLen) return false;
-  if (strncmp(p, kPrefix, sizeof(kPrefix) - 1) != 0 && strncmp(p, kPoster, sizeof(kPoster) - 1) != 0 && !hubImagePath(p)) return false;
-  for (const char* c = p; *c; ++c)
-    if ((unsigned char)*c <= ' ' || (unsigned char)*c >= 127) return false;  // one request line: no spaces or CR/LF
-  return true;
-}
-
-// A baseline JPEG's size, from its SOF0 marker (progressive SOF2 is refused: the display's decoder can't draw it).
-inline bool jpegSize(const uint8_t* d, size_t n, uint16_t& w, uint16_t& h) {
-  if (!d || n < 4 || d[0] != 0xFF || d[1] != 0xD8) return false;
-  size_t i = 2;
-  while (i + 4 <= n) {
-    if (d[i] != 0xFF) return false;
-    const uint8_t m = d[i + 1];
-    if (m == 0xFF) { ++i; continue; }  // fill byte
-    const size_t len = ((size_t)d[i + 2] << 8) | d[i + 3];
-    if (len < 2) return false;
-    if (m == 0xC0 || m == 0xC1) {
-      if (i + 9 > n) return false;
-      h = (uint16_t)((d[i + 5] << 8) | d[i + 6]);
-      w = (uint16_t)((d[i + 7] << 8) | d[i + 8]);
-      return w && h;
-    }
-    if (m == 0xC2 || m == 0xDA || m == 0xD9) return false;  // progressive, or image data before any SOF
-    i += 2 + len;
-  }
-  return false;
-}
-
-// The scale that fits a w x h picture in areaW x areaH, never above 1 (a small picture is not blown up).
-inline float fitScale(uint16_t w, uint16_t h, int areaW, int areaH) {
-  if (!w || !h || areaW <= 0 || areaH <= 0) return 0.0f;
-  float s = (float)areaW / (float)w;
-  const float sh = (float)areaH / (float)h;
-  if (sh < s) s = sh;
-  return s > 1.0f ? 1.0f : s;
-}
-
-// 12.4.3: how long ago, for the latest image: "just now", "12 min ago", "3 h ago", "yesterday", "4 days ago".
-// Empty when either time is unknown (0) or the clock is behind.
-inline void agoText(char* out, size_t len, uint32_t nowEpoch, uint32_t atEpoch) {
-  if (!out || !len) return;
-  out[0] = 0;
-  if (!nowEpoch || !atEpoch || nowEpoch + 120 < atEpoch) return;
-  const uint32_t s = nowEpoch > atEpoch ? nowEpoch - atEpoch : 0;
-  if (s < 90) snprintf(out, len, "just now");
-  else if (s < 3600) snprintf(out, len, "%lu min ago", (unsigned long)((s + 30) / 60));
-  else if (s < 86400) snprintf(out, len, "%lu h ago", (unsigned long)(s / 3600));
-  else if (s < 2 * 86400) snprintf(out, len, "yesterday");
-  else snprintf(out, len, "%lu days ago", (unsigned long)(s / 86400));
-}
 
 }  // namespace localai
 }  // namespace workshop

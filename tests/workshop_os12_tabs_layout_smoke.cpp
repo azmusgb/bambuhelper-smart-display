@@ -138,6 +138,8 @@ void checkTree(const char* o) {
   {
     const ViewSpec& w = view(View::WorkshopSetup);
     check(itemCount(w, 0) == w.itemCount && itemCount(w, 3) == w.itemCount + 2 && itemCount(w, 99) == w.itemCount + kMaxAiRows - 1, "Local AI rows: at least one, at most six", o);
+    // 30 Dec 2026: Ask, Latest image and Approvals are gone: the touchscreen is for printing.
+    check(w.items[1].id == ItemId::WsPair, "after the cards, the connection", o);
     check(item(w, 2, 3).id == ItemId::WsAiCard && item(w, 3, 3).id == w.items[1].id && item(w, itemCount(w, 3) - 1, 3).id == w.items[w.itemCount - 1].id, "cards, then the tools in order", o);
     check(headIndex(w, 2, 3) == 2 && headIndex(w, 3, 3) == 0, "card index", o);
   }
@@ -546,30 +548,11 @@ void checkDoneAt() {
 
 }  // namespace
 
-// 12.4.2: the Local AI tab's Ask overlay keeps its buttons and answer apart, inside the content area and clear of
-// the tab bar; Done is a full-height target in the header; the image fills the screen above its caption.
-void checkAiOverlays(Screen s, const char* o) {
+// 12.7: the pairing screen (the third tab's one overlay besides Judge it), and the message banner over any header.
+void checkPairing(Screen s, const char* o) {
   check(askDoneTouch(s).contains(askDoneRect(s).x + 2, askDoneRect(s).y + 2) && askDoneTouch(s).h >= kMinTouch && inside(askDoneRect(s), askDoneTouch(s)),
         "Done is in its touch area", o);
-  for (uint8_t i = 0; i < kAskCount; ++i) {
-    const Rect b = askButtonRect(s, i);
-    check(b.h >= kMinTouch && b.w >= 80 && inside(b, more::contentBand(s)), "ask button inside the content area", o, i);
-    if (i % kAskColumns) check(askButtonRect(s, i - 1).right() < b.x, "ask buttons apart", o, i);
-    check(b.bottom() < askAnswerRect(s).y, "buttons above the answer", o, i);
-  }
-  check(inside(askAnswerRect(s), more::contentBand(s)) && askAnswerRect(s).h >= 96, "answer card fits a question and three lines, above the tab bar", o, askAnswerRect(s).h);
-  for (uint8_t i = 0; i < kAskCount; ++i)
-    for (uint8_t j = i + 1; j < kAskCount; ++j)
-      check(!intersects(askButtonRect(s, i), askButtonRect(s, j)), "ask buttons never overlap", o, i * 10 + j);
-  // 12.6: the banner covers the header and fits the screen; approval rows and buttons fit, apart, above the tab bar.
   check(bannerRect(s).y >= 0 && bannerRect(s).right() <= s.w && bannerRect(s).h >= kMinTouch, "banner is a touch target on the screen", o);
-  for (uint8_t i = 0; i < kApprovalRows; ++i) {
-    const Rect a = approvalApproveRect(s, i), r = approvalRejectRect(s, i);
-    check(inside(a, approvalRowRect(s, i)) && inside(r, approvalRowRect(s, i)) && a.right() < r.x, "Approve then Reject inside the row", o, i);
-    check(a.h >= kMinTouch && r.h >= kMinTouch && a.x > s.w / 3, "approval buttons are touch-sized, right of the title", o, i);
-    check(inside(approvalRowRect(s, i), more::contentBand(s)), "approval rows above the tab bar", o, i);
-  }
-  check(approvalStatusRect(s).h >= 16, "room for the status line", o, approvalStatusRect(s).h);
   // 12.7: the pairing keypad: twelve touch-sized keys, apart, inside the content area, clear of the info panel.
   for (uint8_t i = 0; i < kPairKeys; ++i) {
     check(pairKeyRect(s, i).h >= kMinTouch && pairKeyRect(s, i).w >= kMinTouch && inside(pairKeyRect(s, i), more::contentBand(s)), "pair key fits", o, i);
@@ -608,7 +591,6 @@ void checkAiOverlays(Screen s, const char* o) {
     check(!s.landscape() || pairKeyRect(s, 3).y - pairKeyRect(s, 0).bottom() == 6, "landscape key rows 6 apart", o);
     check(pairKeypadArea(s).bottom() <= (s.landscape() ? info.bottom() : s.h - more::kTabH), "keypad within its band", o, pairKeypadArea(s).bottom());
   }
-  check(imageArea(s).bottom() == imageCaption(s).y && imageCaption(s).bottom() == s.h, "picture, then its caption", o);
 }
 
 // The owner's two rules for Home and Printer after the kit rows (PR 272 on the device): Home's first screen shows the
@@ -713,7 +695,7 @@ int main() {
     checkFirstScreenAndHeader(screens[k], names[k]);
     checkCalm(screens[k], names[k]);
     checkPrintCard(screens[k], names[k]);
-    checkAiOverlays(screens[k], names[k]);
+    checkPairing(screens[k], names[k]);
     for (uint8_t i = 0; i < kViewCount; ++i) {
       const ViewSpec& v = kViews[i];
       if (v.repeat) {

@@ -145,17 +145,16 @@ For captures, `/hub/show calm` opens the calm screen when it is turned on.
 ### 12.6: Local AI feed v2 on the display
 
 - **Live.** While nothing else waits, the display keeps a long poll open (`GET /api/display/events`, 30 s); news (a new
-  card, a message) comes in about 2 s. A question, a picture or an approval interrupts it at once. With an older Local
+  card, a message) comes in about 2 s. Clear plate, Judge it or pairing interrupts it at once. With an older Local
   AI it falls back to the minute poll.
 - **Messages.** Local AI's messages (`POST /api/display/notify`, and the notification kinds picked in
   `/api/display/alerts`) show as a banner over the header for 12 s (20 s when it needs you), with a chime when asked;
   they wake the calm screen. A tap does the message's action: start the workshop timer, or open the Local AI tab, the
-  latest picture, the camera or the printer.
-- **Cards** carry the question a tap asks; finished work (`done`) and the fullest disk (`disk`) are new kinds.
-- **Ask** has six questions: Needs me?, Running?, All OK?, Today?, Next?, Weather?.
-- **Gallery.** Latest image shows the last 6 pictures: tap the left or right edge for the previous or next one.
-- **Approvals.** A row on the Local AI tab opens what waits. Approve and Reject show only where Local AI allows it from
-  the display (low risk by default; never code changes or deploys) and need a second tap within 4 s.
+  camera or the printer.
+- **Cards.** Finished work (`done`) and the fullest disk (`disk`) are kinds too. On the tab, a card has a chevron only
+  when a tap opens something: Judge it, Printer while its plate waits, or pairing while nothing is paired.
+- **Gone since 30 Dec 2026:** Ask, the picture gallery and Approvals. The touchscreen is for printing, and Pi Hub's feed
+  carries none of them. They are on the phone and in Pi Hub.
 - **Heartbeat.** Every 5 minutes the display tells Local AI its version, uptime, Wi-Fi and memory (`GET /api/watch`).
 - **Home after a print.** A finished print keeps the big card for 30 minutes, then Home goes back to Local AI with
   "X2D · Finished 9:33 AM" on the printer row.
@@ -176,8 +175,7 @@ next print in its queue as soon as the plate is cleared, so:
 
 The display never calls Bambuddy itself. Local AI's feed has no `printer` card, so Clear plate needs the Pi Hub connection.
 
-Captures: `/hub/show localai-ask-<needs|running|health|today|next|weather>`, `localai-image[-<0-5>]`,
-`localai-approvals`; Judge it: `lab-judge` (strip 1), `lab-judge-<n>` (page n), `lab-judge-send` (the last page). With
+Captures, Judge it: `lab-judge` (strip 1), `lab-judge-<n>` (page n), `lab-judge-send` (the last page). With
 no judge card the sheet says "Nothing to judge right now."
 
 ## Code
@@ -199,7 +197,7 @@ Read `GET /os12/localai/status` and look at `status`:
 | "Local AI turned the display key down (HTTP 401/403)." | Local AI's sign-in is enforced and the key fingerprint is missing: re-run `set-key.sh`, then `configure_localai_feed.py`. |
 | "Pi Hub isn't answering, or its certificate didn't match." | Pi Hub (10.0.0.80) is down or off the network, or its CA changed: pair again from the display or the portal (pairing fetches the CA again). |
 | "Pi Hub turned the display key down (HTTP 401)." | Pi Hub no longer knows the key (unpaired there, or its display key was reset): pair again (Pi Hub › System › Workshop display › Pair display). |
-| "AI unavailable — PC asleep" (on Ask, approvals or pictures; also the `ai` card) | Connected to Pi Hub and the PC with Local AI sleeps or doesn't answer. Printer, Needs you, Clear plate, Judge it and now playing keep working; wake the PC for the AI. Nothing to fix on the display. |
+| "AI unavailable — PC asleep" (the `ai` card) | Connected to Pi Hub and the PC with Local AI sleeps or doesn't answer. Printer, Needs you, Clear plate, Judge it and now playing keep working; wake the PC for the AI. Nothing to fix on the display. |
 | "Waiting for Wi-Fi." | The display is off Wi-Fi. |
 | "Cards are not set up." after a restart | Firmware 12.3.10 or 12.3.11 kept the settings only until a restart: update to 12.3.12, then re-run `configure_localai_feed.py`. |
 

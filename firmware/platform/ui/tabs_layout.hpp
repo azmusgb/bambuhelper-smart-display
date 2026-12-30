@@ -81,7 +81,7 @@ enum class ItemId : uint8_t {
   // Printer > Control
   ControlPrimary, ControlLight, ControlPower, ControlStop,
   // Workshop
-  WsAiCard, WsAsk, WsImage, WsApprovals, WsPair, WsInventorySetup, WsHowTo, WsInventory, WsReadiness, WsLoaded, WsReview, WsManage,
+  WsAiCard, WsPair, WsInventorySetup, WsHowTo, WsInventory, WsReadiness, WsLoaded, WsReview, WsManage,
   WsTimer, WsTimerLength, WsNote,
   Count
 };
@@ -135,10 +135,7 @@ static const ItemSpec kPrinterControlItems[] = {
 // 12.4.0: the third tab is Local AI. Its cards come first (one row each, at least one: All clear or why there
 // are none), then the workshop tools that used to be the whole tab.
 static const ItemSpec kWorkshopSetupItems[] = {
-  {ItemId::WsAiCard, ItemKind::Row, RowKind::Nav, false, "Local AI"},  // 12.4.3: a tap asks about it
-  {ItemId::WsAsk, ItemKind::Row, RowKind::Nav, false, "Ask Local AI"},     // 12.4.2
-  {ItemId::WsImage, ItemKind::Row, RowKind::Nav, false, "Latest image"},
-  {ItemId::WsApprovals, ItemKind::Row, RowKind::Nav, false, "Approvals"},  // 12.6
+  {ItemId::WsAiCard, ItemKind::Row, RowKind::Nav, false, "Local AI"},  // a tap: localai::cardTap
   {ItemId::WsPair, ItemKind::Row, RowKind::Nav, false, "Local AI connection"},  // 12.7
   // 24 Oct 2026: no "Filament inventory · Not set up" row. Filament Inventory is retired; spools are in Bambuddy and
   // reach this tab as Local AI's Materials card.
@@ -148,10 +145,7 @@ static const ItemSpec kWorkshopSetupItems[] = {
 };
 
 static const ItemSpec kWorkshopInventoryItems[] = {
-  {ItemId::WsAiCard, ItemKind::Row, RowKind::Nav, false, "Local AI"},  // 12.4.3: a tap asks about it
-  {ItemId::WsAsk, ItemKind::Row, RowKind::Nav, false, "Ask Local AI"},     // 12.4.2
-  {ItemId::WsImage, ItemKind::Row, RowKind::Nav, false, "Latest image"},
-  {ItemId::WsApprovals, ItemKind::Row, RowKind::Nav, false, "Approvals"},  // 12.6
+  {ItemId::WsAiCard, ItemKind::Row, RowKind::Nav, false, "Local AI"},  // a tap: localai::cardTap
   {ItemId::WsPair, ItemKind::Row, RowKind::Nav, false, "Local AI connection"},  // 12.7
   {ItemId::WsInventory, ItemKind::Row, RowKind::Action, false, "Filament inventory"},
   {ItemId::WsReadiness, ItemKind::Row, RowKind::Info, false, "Print readiness"},
@@ -679,36 +673,15 @@ inline bool clearLeave(ClearPlate& c) {
 }
 
 // ---------------------------------------------------------------------------
-// 12.4.2: Local AI tab overlays. Ask: the header with Done in the chip's place,
-// three question buttons, the answer card under them, the tab bar. Latest
-// image: the picture over the whole screen with a caption strip; a tap closes.
+// The third tab's overlays: Done in the header, in the status chip's place.
 // ---------------------------------------------------------------------------
 
-// 12.6: six questions, two rows of three.
-static const uint8_t kAskCount = 6;
-static const uint8_t kAskColumns = 3;
-static const int kAskButtonH = 44;
 inline Rect askDoneRect(Screen s) { return more::chipRect(s); }
 inline Rect askDoneTouch(Screen s) { return makeRect(s.w - 124, 0, 124, more::kHeaderH); }
-inline Rect askButtonRect(Screen s, uint8_t i) {
-  const int gap = 8, w = (s.w - 2 * more::kMarginX - gap * (kAskColumns - 1)) / kAskColumns;
-  const int col = i % kAskColumns, row = i / kAskColumns;
-  return makeRect(more::kMarginX + col * (w + gap), more::kHeaderH + 6 + row * (kAskButtonH + 6), w, kAskButtonH);
-}
-inline Rect askAnswerRect(Screen s) {
-  const int top = askButtonRect(s, kAskCount - 1).bottom() + 8;
-  return makeRect(more::kMarginX, top, s.w - 2 * more::kMarginX, s.h - more::kTabH - 6 - top);
-}
 
 // 12.6: a message from Local AI, over the header: a tap does its action.
 inline Rect bannerRect(Screen s) { return makeRect(more::kMarginX, 4, s.w - 2 * more::kMarginX, 56); }
 
-// 12.6: Approvals: the header with Done, up to four rows, each with Approve and Reject when Local AI allows it here,
-// and a status line under them.
-static const uint8_t kApprovalRows = 4;
-inline Rect approvalRowRect(Screen s, uint8_t i) { return makeRect(more::kMarginX, more::kHeaderH + 4 + i * 48, s.w - 2 * more::kMarginX, 48); }
-inline Rect approvalRejectRect(Screen s, uint8_t i) { const Rect r = approvalRowRect(s, i); return makeRect(r.right() - 92, r.y + 2, 88, 44); }
-inline Rect approvalApproveRect(Screen s, uint8_t i) { const Rect r = approvalRowRect(s, i); return makeRect(r.right() - 92 - 8 - 100, r.y + 2, 100, 44); }
 // 12.7: pairing: the code and what to do on one side, a keypad (1-9, delete, 0, Pair) on the other (under it in
 // portrait).
 // 31 Oct 2026: landscape keeps keys 46 tall, rows 6 apart; portrait's are 44 tall, rows 4 apart (the most that fits),
@@ -756,14 +729,6 @@ inline uint8_t pairStatusLines(Screen s) {
   const int rows = pairStatusRect(s).h / kPairLineH;
   return (uint8_t)(rows < 1 ? 1 : rows > 3 ? 3 : rows);
 }
-
-inline Rect approvalStatusRect(Screen s) {
-  const int top = approvalRowRect(s, kApprovalRows - 1).bottom() + 2;
-  return makeRect(more::kMarginX, top, s.w - 2 * more::kMarginX, s.h - more::kTabH - top);
-}
-static const int16_t kImageCaptionH = 30;
-inline Rect imageArea(Screen s) { return makeRect(0, 0, s.w, s.h - kImageCaptionH); }
-inline Rect imageCaption(Screen s) { return makeRect(0, s.h - kImageCaptionH, s.w, kImageCaptionH); }
 
 // ---------------------------------------------------------------------------
 // Clock text for "done at" (ETA): minutes from now in local time.
