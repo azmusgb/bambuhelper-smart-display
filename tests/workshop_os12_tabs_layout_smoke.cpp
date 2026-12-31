@@ -516,13 +516,15 @@ void checkPrintCard(Screen s, const char* o) {
     }
     // "100" in font 6 is 3 x 27 px; "%" in 19 px follows it.
     check(c.percent.w >= 3 * 27 + 3 + 16 && c.percent.h >= kPercentH, "percentage fits 100%", where, c.percent.w, c.percent.h);
-    check(c.left.w >= 120 && c.left.h >= 19, "time left has room", where, c.left.w);
-    check(c.doneAt.w >= 120 && c.doneAt.h >= 14, "done-at has room", where, c.doneAt.w);
+    // Line heights of the display's own faces: 19 px (FONT_BODY) and 23 px (FONT_LARGE). Smaller boxes let the time left
+    // be drawn over the job name (WS350, 31 Dec 2026).
+    if (cards[k].home) check(c.names.h >= 19, "job name has room", where, c.names.h);
+    check(c.left.w >= 120 && c.left.h >= 23, "time left has room", where, c.left.w, c.left.h);
+    check(c.doneAt.w >= 120 && c.doneAt.h >= 19, "done-at has room", where, c.doneAt.w, c.doneAt.h);
     check(c.left.x > c.percent.right() && c.doneAt.x == c.left.x && c.doneAt.y >= c.left.bottom(), "time left over done-at beside the percentage", where);
     check(c.bar.w >= 200 && c.bar.h == kProgressH && c.bar.y >= c.percent.bottom(), "progress bar under the numbers", where, c.bar.w);
-    check(c.detail.y >= c.bar.bottom() && c.detail.h >= 14, "detail line under the bar", where);
-    // The detail line's glyphs reach about 4 px below its box: leave that much inside the card's border.
-    check(c.detail.bottom() + 4 <= surface.bottom() - 1, "detail line's glyphs clear the card border", where, c.detail.bottom(), surface.bottom());
+    check(c.detail.y >= c.bar.bottom() && c.detail.h >= 19, "detail line under the bar", where, c.detail.h);
+    check(c.detail.bottom() + 1 <= surface.bottom() - 1, "detail line's glyphs clear the card border", where, c.detail.bottom(), surface.bottom());
   }
 }
 
