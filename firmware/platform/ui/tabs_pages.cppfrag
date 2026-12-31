@@ -749,13 +749,11 @@ static void wtWarnOpen(const workshop::localai::Card& c) {
   g_dirty = true;
 }
 
-// The first warning, for the third tab's "Needs you" card. False when there is none any more.
-static __attribute__((noinline)) bool wtWarnOpenFirst() {
+// The third tab's "Needs you" card, as shown: the warning it names, or its own words.
+static __attribute__((noinline)) void wtWarnOpenCard(const workshop::localai::Card& c) {
   WorkshopLocalAiFeedHome h;
   wtFeedHome(false, &h);
-  if (!h.top.fromNeeds || !h.top.rows) return false;
-  wtWarnOpen(h.top.row[0]);
-  return true;
+  wtWarnOpen(*workshop::localai::needsOpens(c, h.top));
 }
 
 static __attribute__((noinline)) void wtDrawWarn(const wsm::Screen& s) {
@@ -1684,18 +1682,18 @@ static uint8_t wtAmsRows(const WtPrint& w, WtTray* out, uint8_t max) {
   return n;
 }
 
-// How many rows Printer > AMS has, for touch: a leaf, so the trays never share the 8 KB loop task's stack with a page.
-static __attribute__((noinline)) uint8_t wtAmsCount(const WtPrint& w) {
-  WtTray trays[wtl::kMaxAmsRows];
-  return wtAmsRows(w, trays, wtl::kMaxAmsRows);
-}
+// Trays read only to count them or to find the one in use. Not on the 8 KB loop task's stack (about 1.4 KB): the page that
+// asks holds its own list.
+static WtTray g_wtTrayScratch[wtl::kMaxAmsRows];
+
+// How many rows Printer > AMS has, for touch.
+static uint8_t wtAmsCount(const WtPrint& w) { return wtAmsRows(w, g_wtTrayScratch, wtl::kMaxAmsRows); }
 
 // The filament in use, for Printer > Status; false when the printer doesn't say.
-static __attribute__((noinline)) bool wtTrayInUse(const WtPrint& w, WtTray& out) {
-  WtTray trays[wtl::kMaxAmsRows];
-  const uint8_t n = wtAmsRows(w, trays, wtl::kMaxAmsRows);
+static bool wtTrayInUse(const WtPrint& w, WtTray& out) {
+  const uint8_t n = wtAmsCount(w);
   for (uint8_t i = 0; i < n; ++i)
-    if (trays[i].inUse && trays[i].present) { out = trays[i]; return true; }
+    if (g_wtTrayScratch[i].inUse && g_wtTrayScratch[i].present) { out = g_wtTrayScratch[i]; return true; }
   return false;
 }
 
@@ -1895,11 +1893,9 @@ static void wtDrawPrinterCard(const wsm::Screen& s, const wsm::Rect& r, const Wt
   } else if (w.alerts || w.failedActive) {
     headline = w.failedActive && !w.alerts ? "Print failed" : "Needs attention";
     color = OS12V_RED;
-    wtAlertText(w, detail, sizeof(detail));
-    if (w.alerts > 1) {
-      const size_t used = strlen(detail);
-      snprintf(detail + used, sizeof(detail) - used, " · %u more", (unsigned)(w.alerts - 1));
-    }
+    char first[96];
+    wtAlertText(w, first, sizeof(first));
+    wtl::alertsText(detail, sizeof(detail), first, w.alerts);
   } else if (!w.readings) {
     headline = wtl::printerWordText(wtl::PrinterWord::NoReadings);
     color = OS12V_MUTED;
@@ -2781,8 +2777,7 @@ static bool wtHomeTouch(int16_t x, int16_t y) {
 // Stop is sent only for a hold that started on the Stop button and never left
 // it (12.2 judged the release point only: press elsewhere, slide onto Stop,
 // release, and Stop was sent). smartHubUpdateHoldProgress feeds every sample.
-static bool g_wtStopHoldStarted = false;
-static bool g_wtStopHoldValid = false;
+static workshop::ui::press::HoldGuard g_wtStopHold;
 
 // Stop's button as touched and, in `drawn`, as drawn: both from its row, found by id. Empty while it is scrolled away.
 static wsm::Rect wtStopTouchRect(const WtPrint& w, wsm::Rect& drawn) {
@@ -2798,24 +2793,25 @@ static wsm::Rect wtStopTouchRect(const WtPrint& w, wsm::Rect& drawn) {
   return wtl::holdItemTouch(s, v.id, count, g_wtPrinterScroll, wtl::ItemId::ControlStop);
 }
 
-// True (with the drawn button) while a valid Stop hold is in progress.
-static bool wtStopHoldTrack(int16_t x, int16_t y, wsm::Rect& drawn) {
+// Whether the point is on a Stop button that is on screen and live.
+static bool wtStopAt(int16_t x, int16_t y, wsm::Rect& drawn) {
   const bool onPage = getScreenState() == SCREEN_HUB_PRINTER && wtPrinterView() == wtl::View::PrinterControl &&
                       !wtl::clearShown(g_wtClear);  // Stop is under the question then
   const WtPrint w = wtPrint();
-  const bool on = onPage && wtControls(w).stopEnabled && wtStopTouchRect(w, drawn).contains(x, y);
-  if (!g_wtStopHoldStarted) { g_wtStopHoldStarted = true; g_wtStopHoldValid = on; }
-  else if (!on) g_wtStopHoldValid = false;
-  return g_wtStopHoldValid;
+  return onPage && wtControls(w).stopEnabled && wtStopTouchRect(w, drawn).contains(x, y);
 }
 
-// Reads and clears the hold state of the press that just ended.
-static bool wtStopHoldConsume() {
-  const bool ok = g_wtStopHoldStarted && g_wtStopHoldValid;
-  g_wtStopHoldStarted = false;
-  g_wtStopHoldValid = false;
-  return ok;
+// A press went down (smartHubTouchDown): the only place a Stop hold can start.
+static void wtStopHoldDown(int16_t x, int16_t y) {
+  wsm::Rect drawn;
+  g_wtStopHold.down(wtStopAt(x, y, drawn));
 }
+
+// True (with the drawn button) while a valid Stop hold is in progress.
+static bool wtStopHoldTrack(int16_t x, int16_t y, wsm::Rect& drawn) { return g_wtStopHold.track(wtStopAt(x, y, drawn)); }
+
+// Reads and clears the hold state of the press that just ended.
+static bool wtStopHoldConsume() { return g_wtStopHold.consume(); }
 
 static bool wtPrinterTouch(int16_t x, int16_t y, bool longPress) {
   const bool stopHeld = wtStopHoldConsume();
@@ -2972,7 +2968,7 @@ static bool wtWorkshopTouch(int16_t x, int16_t y) {
       case workshop::localai::CardTap::Judge: wtJudgeOpen(c, false); break;
       case workshop::localai::CardTap::Pair: wtOpenPair(); break;
       case workshop::localai::CardTap::Printer: wtOpenPrinter(); break;
-      case workshop::localai::CardTap::Need: if (!wtWarnOpenFirst()) return true; break;
+      case workshop::localai::CardTap::Need: wtWarnOpenCard(c); break;
       default: return true;
     }
     wsClick();

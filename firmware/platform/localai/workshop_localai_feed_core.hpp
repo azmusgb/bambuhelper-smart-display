@@ -321,8 +321,11 @@ inline void homeTop(const Need* needs, uint8_t nn, bool needsPresent, const Card
 
 // 31 Dec 2026: the third tab's "Needs you" card, from the same list as Home's rows, so it never names a warning this
 // display left out. As sent when the feed had no list, or when Pi Hub couldn't read the printer.
+inline bool needsFromList(const Card& c, const HomeTop& t) {
+  return !strcmp(c.kind, "needs") && t.fromNeeds && strcmp(c.id, "needs-unread") != 0;
+}
 inline void needsCard(Card& c, const HomeTop& t) {
-  if (strcmp(c.kind, "needs") != 0 || !t.fromNeeds || !strcmp(c.id, "needs-unread")) return;
+  if (!needsFromList(c, t)) return;
   if (t.rows) { copyUtf8(c.text, sizeof(c.text), t.row[0].title); return; }
   if (t.others) {  // the ones left were not sent: nothing to open here
     snprintf(c.text, sizeof(c.text), "%u more on Pi Hub", (unsigned)t.others);
@@ -333,6 +336,9 @@ inline void needsCard(Card& c, const HomeTop& t) {
   copyUtf8(c.text, sizeof(c.text), "Nothing about printing needs you.");
   c.tone = Tone::Ok;
 }
+
+// What a tap on that card opens: the warning it names, or the card itself while it says its own words.
+inline const Card* needsOpens(const Card& c, const HomeTop& t) { return needsFromList(c, t) && t.rows ? &t.row[0] : &c; }
 
 // The calm screen's rotation without the card Later hid (`hidden`, its index; -1 for none): shown position k is card
 // calmIndex(k, hidden).

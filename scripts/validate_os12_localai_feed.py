@@ -291,7 +291,7 @@ def validate_clear_plate(hub: str, feed: str) -> None:
         need(body, "wtl::clearAsk(g_wtClear, millis());", f"{name} asks first")
     if home.find("wtCalmShown()") > home.find("clearShown(g_wtClear)"):
         raise ValidationError("a tap that wakes the calm screen never reaches the question")
-    need(block(hub, "static bool wtStopHoldTrack(int16_t x, int16_t y, wsm::Rect& drawn)"), "!wtl::clearShown(g_wtClear)",
+    need(block(hub, "static bool wtStopAt(int16_t x, int16_t y, wsm::Rect& drawn)"), "!wtl::clearShown(g_wtClear)",
          "Stop can't be held through the question")
     need(block(hub, "static void setPage(ScreenState s) {"), "  wtClearLeft();", "any navigation away closes the question")
     run = block(feed, "void runClear() {")

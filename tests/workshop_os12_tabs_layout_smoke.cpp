@@ -452,6 +452,28 @@ void checkHonestReadings() {
   check(strcmp(trayAmountText(t, sizeof(t), "", true, -1), "Filament") == 0, "no type", t);
   check(strcmp(trayAmountText(t, sizeof(t), nullptr, true, 0), "Filament · 0% left") == 0, "empty spool estimate", t);
   check(strcmp(trayAmountText(t, sizeof(t), "PLA", false, 50), "Empty") == 0, "no spool", t);
+  // the_first_error_never_hides_the_others
+  char a[40];
+  check(strcmp(alertsText(a, sizeof(a), "Nozzle clogged", 1), "Nozzle clogged") == 0, "one error: its words", a);
+  check(strcmp(alertsText(a, sizeof(a), "Nozzle clogged", 3), "Nozzle clogged · 2 more") == 0, "three errors: the first and how many more", a);
+  for (int n = 1; n < 60; ++n) {
+    char longText[96], mixed[96];
+    memset(longText, 'x', (size_t)n); longText[n] = 0;
+    mixed[0] = 0;
+    for (int k = 0; k < n && k < 40; ++k) strcat(mixed, k % 3 ? "x" : "\xC2\xB0");
+    for (int which = 0; which < 2; ++which) {
+      alertsText(a, sizeof(a), which ? mixed : longText, 12);
+      const size_t len = strlen(a);
+      check(len < sizeof(a) && len > 11 && strcmp(a + len - 11, " \xC2\xB7 11 more") == 0, "however long the first error is, the count is whole", a, n);
+      bool whole = true;  // every two-byte character still has both of its bytes
+      for (size_t k = 0; k < len; ++k) {
+        const unsigned char c = (unsigned char)a[k];
+        if (c == 0xC2) { whole = whole && ((unsigned char)a[k + 1] & 0xC0) == 0x80; ++k; }
+        else whole = whole && c < 0x80;
+      }
+      check(whole, "no half characters", a, n);
+    }
+  }
   CalmStatus st;
   st.percent = 0; st.doneAt = ""; st.timerSeconds = 0;
   st.state = CalmState::NoReadings;

@@ -34,9 +34,10 @@ static uint8_t g_hubDragScreen = 0;
 """
 
 DOWN_CANCEL_OLD = "  g_hubPress.cancel();\n  if (!g_cfg.enabled || !smartHubIsScreen(getScreenState())) return;\n"
-DOWN_CANCEL_NEW = "  g_hubPress.cancel();\n  g_hubDrag.end();\n  if (!g_cfg.enabled || !smartHubIsScreen(getScreenState())) return;\n"
+DOWN_CANCEL_NEW = "  g_hubPress.cancel();\n  g_hubDrag.end();\n  g_wtStopHold.down(false);\n  if (!g_cfg.enabled || !smartHubIsScreen(getScreenState())) return;\n"
 DOWN_PRESS_OLD = "  g_hubPress.down(x, y, millis(), (uint8_t)getScreenState(), target ? hubBox(r) : wpress::noBox());\n"
 DOWN_PRESS_NEW = DOWN_PRESS_OLD + """  uint8_t last = 0;
+  if (!prompt) wtStopHoldDown(x, y);
   g_hubDragRow = prompt ? nullptr : hubDragList(x, y, last);
   g_hubDragScreen = (uint8_t)getScreenState();
   g_hubDrag.down(x, y, g_hubDragRow != nullptr, wsm::kRowPitch, g_hubDragRow ? *g_hubDragRow : 0, last);

@@ -281,6 +281,7 @@ static void checkWarnings() {
   homeTop(n, 3, true, nullptr, 0, nullptr, 3, t, true);
   needsCard(shown, t);
   CHECK(!strcmp(shown.title, "Needs you") && !strcmp(shown.text, "Nozzle clogged") && cardTap(shown, true, false) == CardTap::Need, "else the first one left, and a tap opens it");
+  CHECK(needsOpens(shown, t) == &t.row[0], "the warning that opens is the one it names, in full");
   Card unread = card("needs");
   copyUtf8(unread.id, sizeof(unread.id), "needs-unread");
   unread.tone = Tone::Info;
@@ -291,6 +292,11 @@ static void checkWarnings() {
   homeTop(nullptr, 0, false, nullptr, 0, nullptr, 0, t);
   needsCard(shown, t);
   CHECK(!strcmp(shown.title, "Needs you"), "without Pi Hub's list the card is as sent");
+  CHECK(cardTap(shown, true, false) == CardTap::Need && needsOpens(shown, t) == &shown, "and a tap opens its own words, never nothing");
+  unread.tone = Tone::Attention;
+  homeTop(n, 3, true, nullptr, 0, nullptr, 3, t, true);
+  needsCard(unread, t);
+  CHECK(cardTap(unread, true, false) == CardTap::Need && needsOpens(unread, t) == &unread, "nor another warning when the card kept its own words");
 }
 
 // Display on Pi Hub, step 2: the second backend, its key, pictures, and the eight-card cap.

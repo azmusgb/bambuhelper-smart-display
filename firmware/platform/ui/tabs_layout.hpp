@@ -33,6 +33,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 namespace workshop {
 namespace ui {
@@ -898,6 +899,23 @@ inline char* trayAmountText(char* out, size_t len, const char* type, bool presen
   if (!present) snprintf(out, len, "Empty");
   else if (remain >= 0) snprintf(out, len, "%s · %d%% left", name, remain > 100 ? 100 : remain);
   else snprintf(out, len, "%s", name);
+  return out;
+}
+
+// The printer's first error and how many more there are ("Nozzle clogged · 2 more"). A long error is cut, at a whole
+// character, so the count is always there.
+inline char* alertsText(char* out, size_t len, const char* first, unsigned alerts) {
+  if (!out || !len) return out;
+  char more[20];
+  more[0] = 0;
+  if (alerts > 1) snprintf(more, sizeof(more), " \xC2\xB7 %u more", alerts - 1);
+  size_t n = first ? strlen(first) : 0;
+  const size_t room = len - 1 > strlen(more) ? len - 1 - strlen(more) : 0;
+  if (n > room) {
+    n = room;
+    while (n && (static_cast<unsigned char>(first[n]) & 0xC0) == 0x80) --n;
+  }
+  snprintf(out, len, "%.*s%s", static_cast<int>(n), first ? first : "", more);
   return out;
 }
 

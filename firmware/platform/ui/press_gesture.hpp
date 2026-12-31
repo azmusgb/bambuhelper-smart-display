@@ -105,6 +105,23 @@ private:
 // Half a row: less is a finger that wobbles on a button, and still a tap.
 constexpr int kDragStartPx = 28;
 
+// A control that is held (Stop): it counts only for a press that went down on it and never left it. 31 Dec 2026: every
+// press starts afresh at its touch-down, however the one before it ended. Until then the first Stop hold after a press
+// that ended without a release on Printer was ignored.
+class HoldGuard {
+public:
+    void down(bool on) { held_ = on; }
+    bool track(bool on) { return held_ = held_ && on; }
+    bool consume() {
+        const bool held = held_;
+        held_ = false;
+        return held;
+    }
+
+private:
+    bool held_{false};
+};
+
 class DragScroll {
 public:
     // A press went down. `onList`: on a list, with nothing over it, and not on a control that is held (Stop). `first` is

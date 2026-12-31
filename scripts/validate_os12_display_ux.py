@@ -58,6 +58,8 @@ def main() -> int:
     down = block(hub, "void smartHubTouchDown(uint16_t rawX, uint16_t rawY)")
     need(down, "g_hubDragRow = prompt ? nullptr : hubDragList(x, y, last);", "nothing drags under an approval prompt")
     need(block(hub, "void smartHubTouchCancel()"), "g_hubDrag.end();", "a cancelled press ends its drag")
+    before(down, "g_wtStopHold.down(false);", "if (!g_cfg.enabled", "every press forgets the last one's Stop hold")
+    need(down, "if (!prompt) wtStopHoldDown(x, y);", "a Stop hold starts at the touch-down, never under a prompt")
     lists = block(hub, "static uint8_t* hubDragList(int16_t x, int16_t y, uint8_t& last)")
     for needle, label in (("g_wsPick.isOpen()", "nothing drags behind the picker"), ("g_wsDialog != WsDialog::None", "or a dialog"),
                           ("wtl::clearShown(g_wtClear)", "or the Clear plate question"), ("g_wtWarn.shown", "or a warning"),

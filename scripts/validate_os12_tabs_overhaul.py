@@ -206,10 +206,12 @@ def validate_printer(hub: str, fragment: str) -> None:
                         "workshopPlatformDispatchPrinterCommand(slot, workshop::platform::PrinterCommand::Stop, true)"],
             "Stop needs a long press that started and stayed on the Stop button, with the confirm flag")
     need(touch, "const bool stopHeld = wtStopHoldConsume();", "Stop hold state read for every press")
-    track = block(hub, "static bool wtStopHoldTrack(int16_t x, int16_t y, wsm::Rect& drawn)")
-    need(track, "if (!g_wtStopHoldStarted) { g_wtStopHoldStarted = true; g_wtStopHoldValid = on; }", "hold must start on Stop")
-    need(track, "else if (!on) g_wtStopHoldValid = false;", "hold must stay on Stop")
-    need(track, "wtControls(w).stopEnabled", "hold only counts while Stop is live")
+    # The rule itself (down on Stop, never left it, each press on its own) is HoldGuard's: press_gesture smoke test.
+    need(hub, "static bool wtStopHoldTrack(int16_t x, int16_t y, wsm::Rect& drawn) { return g_wtStopHold.track(wtStopAt(x, y, drawn)); }",
+         "hold must stay on Stop")
+    need(block(hub, "static void wtStopHoldDown(int16_t x, int16_t y)"), "g_wtStopHold.down(wtStopAt(x, y, drawn));", "hold must start on Stop")
+    at = block(hub, "static bool wtStopAt(int16_t x, int16_t y, wsm::Rect& drawn)")
+    need(at, "wtControls(w).stopEnabled", "hold only counts while Stop is live")
     hold = block(hub, "void smartHubUpdateHoldProgress(uint16_t rawX, uint16_t rawY, uint32_t holdMs)")
     need(hold, "if(wtStopHoldTrack(x,y,stop))", "hold progress follows the Stop tracker")
     need(hold, "wtDrawStopHold(", "hold progress drawn over the Stop button")

@@ -152,6 +152,28 @@ void scan() {
   }
 }
 
+// Stop is held. Only a press that went down on it and never left it counts, and each press is judged on its own.
+void hold() {
+  HoldGuard g;
+  check(!g.track(true) && !g.consume(), "no press: no hold");
+  g.down(true);
+  check(g.track(true) && g.track(true) && g.consume(), "down on Stop and kept there: held");
+  check(!g.track(true) && !g.consume(), "one press, one Stop");
+  g.down(false);
+  check(!g.track(true) && !g.consume(), "pressed elsewhere and slid onto Stop: never held");
+  g.down(true);
+  check(g.track(true) && !g.track(false) && !g.track(true) && !g.consume(), "left Stop and came back: not held");
+  // 31 Dec 2026: a press that ends without a release on Printer (the end of a drag, a cancelled press) leaves nothing behind.
+  g.down(false);
+  g.track(false);
+  g.down(true);
+  check(g.track(true) && g.consume(), "the hold after a drag counts");
+  g.down(true);
+  g.track(true);
+  g.down(false);
+  check(!g.consume(), "and a hold cut short is not kept for the next press");
+}
+
 // 31 Dec 2026: a list moves with the finger. A drag is never also a tap, and a tap is never a drag.
 void drag() {
   int row = -1;
@@ -187,6 +209,7 @@ void drag() {
 }  // namespace
 
 int main() {
+  hold();
   drag();
   boxes();
   tracker();
