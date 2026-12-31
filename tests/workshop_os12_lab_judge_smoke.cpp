@@ -341,7 +341,7 @@ static bool overlap(const Box& a, const Box& b) { return a.x < b.x + b.w && b.x 
 static void checkTargets(const SheetLayout& L, int w, int h, const char* what) {
   Box t[64];
   int n = 0;
-  t[n++] = L.later;
+  if (L.hasLater) t[n++] = L.later;
   t[n++] = L.next;
   if (L.hasBack) t[n++] = L.back;
   if (L.scrolls) { t[n++] = L.up; t[n++] = L.down; }
@@ -422,7 +422,14 @@ static void judgePageFits() {
     load(p, "{\"experiment\":\"E-022\",\"run\":\"PR-022-01\",\"phoneOnly\":true,\"reason\":\"Judge it on your phone\"}");
     sheetLayout(w, h, p, 0, 0, measure, nullptr, L);
     checkTargets(L, w, h, "phone only");
-    CHECK(!L.hasBack && !L.reasons && L.rowCount == 0, "phone only: Close and Later only");
+    CHECK(L.hasLater && !L.hasBack && !L.reasons && L.rowCount == 0, "phone only: Close and Later only");
+    // 31 Dec 2026: with nothing to judge there is nothing to do later, so the sheet has one button.
+    LabJudge none;
+    none.clear();
+    sheetLayout(w, h, none, 0, 0, measure, nullptr, L);
+    checkTargets(L, w, h, "nothing to judge");
+    CHECK(!L.hasLater && !L.hasBack && L.rowCount == 0, "nothing to judge: Close is the only button");
+    CHECK(hitTest(L, w - 20, 20).kind == HitKind::None && hitTest(L, L.next.x + 4, L.next.y + 4).kind == HitKind::Next, "nothing to judge: no tap where Later was");
   }
 }
 

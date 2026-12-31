@@ -96,7 +96,7 @@ void checkChrome(Screen s, const char* o) {
 }
 
 void checkTree(const char* o) {
-  check(kPageCount <= 15, "at most 15 pages", o, kPageCount);
+  check(kPageCount <= 14, "at most 14 pages", o, kPageCount);
   bool reachable[32] = {false};
   reachable[0] = true;
   for (uint8_t i = 0; i < kPageCount; ++i) {
@@ -192,6 +192,13 @@ void checkRow(Screen s, PageId id, uint8_t scroll, uint8_t r, const Rect& row, c
   }
   if (spec.kind != RowKind::Stepper && spec.kind != RowKind::Action2) {
     check(valueRect(s, row, spec.kind).w > 40 || spec.kind == RowKind::Action, "value slot has room", where);
+  }
+  if (spec.kind == RowKind::Action2 && s.landscape()) {
+    // 31 Dec 2026: the Recorder's "Up to 5 s" showed as "Up..." on the WS350: 37 px were left of its two buttons.
+    const Rect value = valueRect(s, row, spec.kind);
+    check(value.w >= 120, "words beside two buttons have room", where, value.w);
+    check(value.x - 8 - labelRect(s, row, spec.kind).x >= 80, "and so has the label", where, value.x);
+    check(value.right() <= partDrawRect(s, row, spec.kind, Part::ActionA).x - 8, "clear of the first button", where);
   }
   if (spec.kind == RowKind::Toggle) {
     // 12.2.1: the only thing between a toggle's label and its switch is the
@@ -305,30 +312,46 @@ void checkHitRects(Screen s, const char* o) {
   (void)o;
 }
 
-// /hub/show media-lab: Speaker test, Microphone and Recorder all on screen.
+// /hub/show media-lab: Microphone and Recorder on screen. 31 Dec 2026: they are tests, so they are on Device health.
 void checkMediaRows(Screen s, const char* o) {
-  const uint8_t scroll = scrollToRow(s, PageId::SoundAlerts, RowId::SpeakerTest);
-  const RowId rows[3] = {RowId::SpeakerTest, RowId::MicTest, RowId::Recorder};
-  for (int i = 0; i < 3; ++i) {
-    const int r = rowIndex(PageId::SoundAlerts, rows[i]);
-    check(r >= 0, "media row exists on Sound & Alerts", o, i);
-    if (r >= 0) check(!rowRect(s, PageId::SoundAlerts, scroll, static_cast<uint8_t>(r)).empty(), "media row on screen", o, i);
+  const uint8_t scroll = scrollToRow(s, PageId::DeviceHealth, RowId::MicTest);
+  const RowId rows[2] = {RowId::MicTest, RowId::Recorder};
+  for (int i = 0; i < 2; ++i) {
+    const int r = rowIndex(PageId::DeviceHealth, rows[i]);
+    check(r >= 0, "media row exists on Device health", o, i);
+    if (r >= 0) check(!rowRect(s, PageId::DeviceHealth, scroll, static_cast<uint8_t>(r)).empty(), "media row on screen", o, i);
+    check(rowIndex(PageId::SoundAlerts, rows[i]) == -1, "and not on Sound & Alerts", o, i);
   }
-  check(rowRect(s, PageId::SoundAlerts, 0, static_cast<uint8_t>(rowIndex(PageId::SoundAlerts, RowId::Recorder))).empty() ||
-            !s.landscape(),
-        "at scroll 0 the Recorder row is below the fold in landscape (why media-lab scrolls)", o);
   check(rowIndex(PageId::SoundAlerts, RowId::None) == -1, "unknown row has no index", o);
+}
+
+// 31 Dec 2026: the touchscreen lists only what changes something on it. The settings of the old gauge and clock screens
+// (themes, gauges, standby, finish screen, clock faces) are on the web page.
+void checkSettings() {
+  const char* o = "settings";
+  const RowId display[] = {RowId::Brightness, RowId::NightNav, RowId::TimeLocaleNav, RowId::AmbientHome, RowId::Rotation};
+  check(rowCount(PageId::Display) == 5, "Display: five rows", o, rowCount(PageId::Display));
+  for (int i = 0; i < 5; ++i) check(rowIndex(PageId::Display, display[i]) == i, "Display's rows in order", o, i);
+  const RowId night[] = {RowId::NightMode, RowId::NightBrightness, RowId::NightStart, RowId::NightEnd};
+  check(rowCount(PageId::Night) == 4, "Night mode: four rows, one screen", o, rowCount(PageId::Night));
+  for (int i = 0; i < 4; ++i) check(rowIndex(PageId::Night, night[i]) == i, "Night mode's rows in order", o, i);
+  check(page(PageId::TimeLocale).parent == PageId::Display && rowIndex(PageId::Network, RowId::TimeLocaleNav) == -1, "the clock's settings are under Display", o);
+  check(rowIndex(PageId::SoundAlerts, RowId::SpeakerTest) >= 0 && rowIndex(PageId::SoundAlerts, RowId::VideoTestNav) == -1, "Sound & Alerts keeps only its Speaker test", o);
+  check(page(PageId::VideoTest).parent == PageId::UpdatesAbout && rowIndex(PageId::UpdatesAbout, RowId::VideoTestNav) >= 0, "Video test is beside Device health", o);
+  const Screen s = makeScreen(480, 320);
+  check(!pageScrolls(s, PageId::Network) && !pageScrolls(s, PageId::Night) && !pageScrolls(s, PageId::TimeLocale), "these fit one screen", o);
+  check(maxScroll(s, PageId::Display) == 1, "Display is one row longer than the screen", o, maxScroll(s, PageId::Display));
+  PageId id;
+  check(pageFromViewId("display-clock", id) && id == PageId::Night, "the page keeps its /hub/show id", o);
+  check(!pageFromViewId("display-gauges", id), "Gauges is gone", o);
 }
 
 // Display-kit K9: a named choice, a colour or a clock time is a Choice row (the value and a chevron, a tap opens the
 // Picker), not a Stepper. Numbers keep the Stepper; these settings are on the Choice rows.
 void checkChoiceRows() {
-  const RowId choices[] = {RowId::TimeZone, RowId::DateFormat, RowId::AfterPrint, RowId::Theme, RowId::NightStart, RowId::NightEnd,
-                           RowId::GaugeSelect, RowId::GaugeArc, RowId::GaugeLabel, RowId::GaugeValue, RowId::WarnColor, RowId::Smoothing,
-                           RowId::ClockTimeColor, RowId::ClockDateColor, RowId::ClockTimeSize, RowId::ClockDateSize, RowId::TimeReadout,
-                           RowId::GlowColor, RowId::PlugReadout, RowId::FinishTimeout, RowId::FanReadout, RowId::HmsSeverity,
-                           RowId::HmsPresent, RowId::GlowMode, RowId::GlowStyle, RowId::GlowDuration, RowId::LedFinishEffect, RowId::QuietStart, RowId::QuietEnd,
-                           RowId::StandbyBrightness};  // "Screen off" or a level: a named choice
+  const RowId choices[] = {RowId::TimeZone, RowId::DateFormat, RowId::NightStart, RowId::NightEnd,
+                           RowId::GlowColor, RowId::PlugReadout, RowId::HmsSeverity,
+                           RowId::HmsPresent, RowId::GlowMode, RowId::GlowStyle, RowId::GlowDuration, RowId::LedFinishEffect, RowId::QuietStart, RowId::QuietEnd};
   const Screen s = makeScreen(480, 320);
   check(pickerKit(s) && !pickerKit(makeScreen(320, 480)), "the Picker is for the 480 x 320 panel", "choice rows");
   for (unsigned i = 0; i < sizeof(choices) / sizeof(choices[0]); ++i) {
@@ -446,6 +469,7 @@ int main() {
   checkValueText();
   checkRowStyle();
   checkChoiceRows();
+  checkSettings();
   const Screen screens[2] = {makeScreen(480, 320), makeScreen(320, 480)};
   const char* names[2] = {"landscape 480x320", "portrait 320x480"};
   checkTree("tree");

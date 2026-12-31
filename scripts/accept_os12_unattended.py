@@ -52,7 +52,6 @@ REQUIRED_VIEWS = (
     "system-date-time",
     "settings-display",
     "display-clock",
-    "display-gauges",
     "settings-sounds",
     "display-alerts",
     "hardware-led",
@@ -427,7 +426,7 @@ def run(args: argparse.Namespace) -> int:
             "media-video content region is too similar to settings-sounds; stale Recorder content suspected",
         )
         print(
-            "PASS  Video test is visually isolated from Sound & Alerts (Recorder) "
+            "PASS  Video test is visually isolated from Sound & Alerts "
             f"contentDiff={video_content_diff:.5f}"
         )
 

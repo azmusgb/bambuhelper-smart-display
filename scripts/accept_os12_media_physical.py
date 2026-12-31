@@ -112,20 +112,22 @@ def native_view_catalog(client: Client) -> list[dict]:
     return views
 
 
-# Since 12.1 there is no Media or Recorder screen: Speaker test, Microphone and
-# Recorder are rows on Sound & Alerts, below the fold at the top of the page.
-# Since 12.3.6 /hub/show page=media-lab opens Sound & Alerts scrolled to those
-# rows, so the "media" and "lab" steps request it (12.3.5 showed the top of
+# Since 12.1 there is no Media or Recorder screen: Speaker test is a row on
+# Sound & Alerts, and Microphone and Recorder are rows on Device health (until
+# 31 Dec 2026 also on Sound & Alerts), below the fold at the top of the page.
+# /hub/show page=media and page=media-lab open those pages scrolled to those
+# rows, so the "media" and "lab" steps request them (12.3.5 showed the top of
 # the page, and the owner answered "no" to the Recorder and live-level
 # questions because the rows were off screen).
+SPEAKER_ROW_PAGE = "media"
 MEDIA_ROWS_PAGE = "media-lab"
 
 
 def resolve_native_media_view(client: Client, view: str) -> tuple[str, str, str]:
     """(catalog id, label, /hub/show page) for a media acceptance step."""
     wanted = {
-        "media": ("settings-sounds", "sound & alerts", MEDIA_ROWS_PAGE),
-        "lab": ("settings-sounds", "sound & alerts", MEDIA_ROWS_PAGE),
+        "media": ("settings-sounds", "sound & alerts", SPEAKER_ROW_PAGE),
+        "lab": ("system-diagnostics", "device health", MEDIA_ROWS_PAGE),
         "video": ("media-video", "video test", "media-video"),
     }
     check(view in wanted, f"unknown native media acceptance view: {view}")
@@ -136,7 +138,7 @@ def resolve_native_media_view(client: Client, view: str) -> tuple[str, str, str]
         view_id = str(item.get("id", "")).strip()
         label = str(item.get("label", "")).strip()
         if view_id.lower() == preferred_id or label.lower() == preferred_label:
-            fallback = {"media": "Sound & Alerts", "lab": "Sound & Alerts", "video": "Video test"}[view]
+            fallback = {"media": "Sound & Alerts", "lab": "Device health", "video": "Video test"}[view]
             return view_id, label or fallback, page if page != preferred_id else view_id
 
     available = ", ".join(
@@ -181,10 +183,10 @@ def show_native_media_view(
 # Exact wording of every recorded question, so evidence says what "no" meant.
 QUESTIONS = {
     "native_media_view_visible":
-        "Is Sound & Alerts on the WS350, showing the Speaker test, Microphone and Recorder rows?",
+        "Is Sound & Alerts on the WS350, showing the Speaker test row?",
     "native_media_lab_view_visible":
-        "Is Sound & Alerts still showing the Recorder row (Record and Play buttons)? "
-        "Since 12.1 the Recorder is a row there, not a screen of its own.",
+        "Is Device health on the WS350, showing the Microphone and Recorder rows (Record and Play buttons)? "
+        "The Recorder is a row there, not a screen of its own.",
     "speaker_tone_clean":
         "Did you hear the diagnostic speaker tone clearly without obvious distortion?",
     "microphone_level_responds":
@@ -312,7 +314,7 @@ def run_recorder_diagnostic(client: Client, initial: dict) -> dict:
     check(play["_http_status"] == 202 and play["session"] == "PlayingRecording",
           f"recording playback refused: {play['error']}")
     played = wait_for_session(client, {"Idle"}, 8.0)
-    print("PASS  local recording playback completed while Sound & Alerts is visible")
+    print("PASS  local recording playback completed while Device health is visible")
     diag = {key: played.get(key) for key in RECORDING_KEYS}
     target = diag.get("recordingTargetBytes")
     got = diag.get("recordingBytes")
@@ -337,11 +339,11 @@ def exercise_audio_visible(
     ask(observations, "native_media_view_visible", questions)
 
     observations["_speaker_active_diag"] = run_speaker_diagnostic(client, initial)
+    show_native_media_view(client, "lab", navigation_log)
     mic = run_microphone_diagnostic(client, initial)
     observations["_mic_baseline_peak"] = mic["baselinePeak"]
     observations["_mic_stimulated_peak"] = mic["stimulatedPeak"]
 
-    show_native_media_view(client, "lab", navigation_log)
     ask(observations, "native_media_lab_view_visible", questions)
     observations["_recorder_diag"] = run_recorder_diagnostic(client, initial)
 

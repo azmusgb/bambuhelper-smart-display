@@ -98,7 +98,8 @@ WorkshopLocalAiFeedStatus workshopLocalAiFeedStatus();
 bool workshopLocalAiFeedCard(std::uint8_t i, workshop::localai::Card* out);
 // 31 Oct 2026: idle Home's rows into *out, leaving out the card Later hid (`hiddenCardId`, nullptr for none); the
 // weather only when `withWeather`.
-void workshopLocalAiFeedHome(const char* hiddenCardId, bool withWeather, WorkshopLocalAiFeedHome* out);
+// `pictureHere`: this display had a picture from the printer camera itself a short while ago (localai::homeTop).
+void workshopLocalAiFeedHome(const char* hiddenCardId, bool withWeather, bool pictureHere, WorkshopLocalAiFeedHome* out);
 WorkshopLocalAiExtras workshopLocalAiFeedExtras();
 // 12.6: the oldest message Local AI left that the UI hasn't taken; false when there is none.
 bool workshopLocalAiFeedTakeMessage(workshop::localai::Message* out);

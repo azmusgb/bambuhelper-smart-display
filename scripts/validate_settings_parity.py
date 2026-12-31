@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY_DIR = ROOT / "docs" / "settings-capability-registry"
-ALLOWED = {"PHYSICAL", "PHYSICAL-EXPERT", "PORTAL-INPUT", "BOARD-N/A"}
+ALLOWED = {"PHYSICAL", "PHYSICAL-EXPERT", "PORTAL-INPUT", "PORTAL-LEGACY", "BOARD-N/A"}
 
 FUNC_RE_TEMPLATE = r"(?:static\s+)?(?:void|bool|String|int|uint\w*|size_t)\s+{name}\s*\([^)]*\)\s*\{{"
 
@@ -135,7 +135,7 @@ def validate_static(data: dict) -> None:
                     raise ContractError(
                         f"{sid}: unimplemented PHYSICAL-EXPERT requires reason"
                     )
-        elif cls == "PORTAL-INPUT":
+        elif cls in ("PORTAL-INPUT", "PORTAL-LEGACY"):
             if implemented:
                 raise ContractError(f"{sid}: PORTAL-INPUT cannot be implementedOnDevice=true")
             if not item.get("reason"):

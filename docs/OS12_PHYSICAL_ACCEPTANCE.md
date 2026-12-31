@@ -102,7 +102,7 @@ Walk every required root/child view and record clipping, hierarchy, touch-target
 
 ### More pages (Workshop OS 12.1.4 and later)
 
-The More tab holds 15 pages, at most two levels deep. The page table and every touch rectangle live in `firmware/platform/ui/more_layout.hpp`. The host test `tests/workshop_os12_more_layout_smoke.cpp` covers both orientations.
+The More tab holds 14 pages, at most two levels deep. The page table and every touch rectangle live in `firmware/platform/ui/more_layout.hpp`. The host test `tests/workshop_os12_more_layout_smoke.cpp` covers both orientations.
 
 | `/hub/views` id | Page | Opens from |
 |---|---|---|
@@ -110,19 +110,18 @@ The More tab holds 15 pages, at most two levels deep. The page table and every t
 | `settings-printer-power` | Printer & Power | More |
 | `hardware-auto-off` | Auto power-off | Printer & Power |
 | `settings-network` | Network | More |
-| `system-date-time` | Time & locale | Network |
 | `settings-display` | Display | More |
-| `display-clock` | Clock & schedule | Display |
-| `display-gauges` | Gauges | Display |
+| `system-date-time` | Time & locale | Display |
+| `display-clock` | Night mode | Display |
 | `settings-sounds` | Sound & Alerts | More |
 | `display-alerts` | Printer alerts | Sound & Alerts |
 | `hardware-led` | Status light | Sound & Alerts |
-| `media-video` | Video test | Sound & Alerts |
+| `media-video` | Video test | Updates & About |
 | `system-portal` | Local Portal (**sensitive**: the access code; rows Address, Access code, Require access code, Name, Local AI code access) | More |
 | `system-update` | Updates & About | More |
 | `system-diagnostics` | Device health | Updates & About |
 
-With Home, the three Printer segments and Workshop, the catalog lists 20 views (catalog version 3). Since 12.3.3, `printer` opens Printer on Status, `printer-ams` on AMS and `printer-control` on Control, so each segment can be captured on its own. Removed ids are still accepted by `/hub/show` and open the page that replaced them: `system`, `tools`, `custom`, `media`, `media-lab`, the merged `display-*` ids, the other `hardware-*` ids, and the Network Expert ids. `scripts/capture-ws350-views.zsh` redacts the access-code row, (8, 45)–(472, 93), on catalog v3.
+With Home, the three Printer segments and Workshop, the catalog lists 19 views (catalog version 3). Since 12.3.3, `printer` opens Printer on Status, `printer-ams` on AMS and `printer-control` on Control, so each segment can be captured on its own. Removed ids are still accepted by `/hub/show` and open the page that replaced them: `system`, `tools`, `custom`, `media` (Sound & Alerts at its Speaker test), `media-lab` (Device health at its Microphone and Recorder), `display-gauges` (Display), the merged `display-*` ids, the other `hardware-*` ids, and the Network Expert ids. `scripts/capture-ws350-views.zsh` redacts the access-code row, (8, 45)–(472, 93), on catalog v3.
 
 Every More page must show:
 - the same header, with Back at top-left going to the parent page;

@@ -941,7 +941,7 @@ WorkshopLocalAiFeedStatus workshopLocalAiFeedStatus() {
     return s;
 }
 
-void workshopLocalAiFeedHome(const char* hiddenCardId, bool withWeather, WorkshopLocalAiFeedHome* out) {
+void workshopLocalAiFeedHome(const char* hiddenCardId, bool withWeather, bool pictureHere, WorkshopLocalAiFeedHome* out) {
     if (!out) return;
     const std::uint32_t now = millis();
     portENTER_CRITICAL(&g_mux);
@@ -951,7 +951,7 @@ void workshopLocalAiFeedHome(const char* hiddenCardId, bool withWeather, Worksho
     const std::uint8_t nn = out->fresh ? g_snap.needCount : 0;
     // Pi Hub's list when the feed carried it (even empty: then nothing needs you); the cards only when it didn't.
     lai::homeTop(g_snap.needs, nn, out->fresh && g_snap.needsFromPi, g_snap.cards, out->count, hiddenCardId, g_snap.needsTotal,
-                 out->top);
+                 out->top, pictureHere);
     out->weather[0] = 0;
     for (std::uint8_t i = 0; withWeather && i < out->count; ++i)
         if (!strcmp(g_snap.cards[i].kind, "weather")) { lai::weatherShort(out->weather, sizeof(out->weather), g_snap.cards[i].text); break; }

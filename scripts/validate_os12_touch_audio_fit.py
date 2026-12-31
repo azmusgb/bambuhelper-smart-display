@@ -21,7 +21,7 @@ Audio
   no longer reads I2S for them;
 - playback goes through the recording DSP (slot, DC, capped gain, fades);
 - /os12/media/status carries the recording and playback diagnostics;
-- media-lab opens Sound & Alerts on its media rows, and the Microphone row
+- media opens Sound & Alerts on its Speaker test, media-lab opens Device health on its media rows, and the Microphone row
   has a live meter.
 """
 from __future__ import annotations
@@ -168,13 +168,16 @@ def validate(repo: Path, source_root: Path) -> None:
 
     # --- Microphone meter and media rows on screen -------------------------------------
     show = block(hub, "static bool wsMoreShowPage(const char* name)")
-    need(show, "wsm::scrollToRow(wsScreen(), wsm::PageId::SoundAlerts, wsm::RowId::SpeakerTest)", "media-lab shows the media rows")
+    need(show, "wsm::scrollToRow(wsScreen(), wsm::PageId::SoundAlerts, wsm::RowId::SpeakerTest)", "media shows the Speaker test")
+    need(show, "wsm::scrollToRow(wsScreen(), wsm::PageId::DeviceHealth, wsm::RowId::MicTest)", "media-lab shows the Microphone and Recorder")
     view = block(hub, "static void wsRowView(wsm::RowId id, WsRowView& v)")
     mic = view[view.find("case R::MicTest:"):view.find("case R::Recorder:")]
     need(mic, "v.meter = (int8_t)g_wsMicLiveLevel;", "live microphone bar")
     service = block(hub, "void smartHubService()")
     need(service, "wsMoreService();", "meter driven every loop")
     need(block(hub, "static void wsMoreService()"), "buzzerBackendMicLiveLevel()", "meter reads the live level")
+    if block(hub, "static void wsMoreService()").count("wsm::PageId::DeviceHealth") != 2:
+        raise ValidationError("the live meter runs on the page that has the Microphone row")
 
 
 def main() -> int:

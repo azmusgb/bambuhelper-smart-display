@@ -42,7 +42,6 @@ REQUIRED_VIEWS = (
     "system-date-time",
     "settings-display",
     "display-clock",
-    "display-gauges",
     "settings-sounds",
     "display-alerts",
     "hardware-led",

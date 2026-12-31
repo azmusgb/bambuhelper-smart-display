@@ -9,8 +9,8 @@
 //   the tab bar or another item;
 // - every pixel of the content area that reacts to a tap lies inside a drawn
 //   control (no invisible zones);
-// - Stop is only its drawn button, is never next to Pause, and its label and
-//   the rest of its row do nothing;
+// - Stop is only its drawn button, is never next to Pause (the light's row is
+//   between them), and its label and the rest of its row do nothing;
 // - the Local AI prompts keep their buttons inside the dialog card, clear of
 //   the tab bar;
 // - the calm idle screen: a full-screen scan proves every pixel is the wake
@@ -176,9 +176,14 @@ void checkTree(const char* o) {
       if (kViews[i].items[j].kind == ItemKind::Primary) ++primaries;
     }
   check(holds == 1 && primaries == 1, "one hold (Stop) and one primary (Pause/Resume)", o, holds, primaries);
+  // 31 Dec 2026: what a print needs is on Control's first screen, with the light always between Pause and Stop; the smart
+  // plug's row comes last, and only when a plug is set up.
   const ViewSpec& c = view(View::PrinterControl);
-  check(c.items[0].id == ItemId::ControlPrimary && c.items[c.itemCount - 1].id == ItemId::ControlStop,
-        "Pause first, Stop last on Control", o);
+  check(itemCount(c, 0) == 3 && item(c, 0).id == ItemId::ControlPrimary && item(c, 1).id == ItemId::ControlLight &&
+        item(c, 2).id == ItemId::ControlStop, "Control: Pause, light, Stop", o);
+  check(itemCount(c, 1) == 4 && itemCount(c, 9) == 4 && item(c, 3).id == ItemId::ControlPower, "a smart plug adds Printer power, last", o);
+  for (uint8_t i = 0; i < kViewCount; ++i)
+    check(kViews[i].optionalLast == (kViews[i].id == View::PrinterControl), "only Control has an optional row", kViews[i].title);
   // /hub/show ids of the Printer segments.
   View pv = View::Home;
   check(printerViewFromId("printer", pv) && pv == View::PrinterStatus, "printer opens Status", o);
@@ -226,6 +231,12 @@ void checkItem(Screen s, const ViewSpec& v, uint8_t n, uint8_t scroll, uint8_t i
       for (uint8_t c = 0; c < 3; ++c) {
         const Rect cell = tempCellRect(s, r, c);
         check(inside(cell, r) && cell.w >= 96, "temperature cell fits", where, cell.w);
+        if (!s.landscape()) continue;
+        // 31 Dec 2026: the name over the value, each with the cell's width, so neither is cut ("Nozzl...", "Cham...").
+        const Rect name = tempNameRect(cell), value = tempValueRect(cell);
+        check(inside(name, more::rowSurface(cell)) && inside(value, more::rowSurface(cell)), "name and value inside the strip", where, c);
+        check(!intersects(name, value) && name.bottom() <= value.y, "name over value", where, c);
+        check(name.w >= 100 && name.h >= 14 && value.w >= 120 && value.h >= 19, "room for Nozzle R, Chamber and 220° / 220°", where, name.w, value.w);
       }
       check(s.landscape() ? r.h == more::kRowH : r.h == 3 * more::kRowPitch - more::kRowGap, "strip in landscape, rows in portrait", where, r.h);
       break;
@@ -334,21 +345,25 @@ void checkView(Screen s, const ViewSpec& v, uint8_t n, const char* o, int& contr
 
 void checkStop(Screen s, const char* o) {
   const ViewSpec& c = view(View::PrinterControl);
-  // Where Control scrolls (the 480 x 320 panel: three rows under the strip), Stop is only on screen once the list is
-  // scrolled to it, and Pause is off screen then; where it fits (portrait) two rows separate them.
-  const uint8_t last = maxScroll(s, c, 0);
-  const Rect primary = itemRect(s, c, 0, 0, 0);
-  const Rect stopRow = itemRect(s, c, 0, last, static_cast<uint8_t>(c.itemCount - 1));
-  const Rect stop = holdItemTouch(s, View::PrinterControl, 0, last, ItemId::ControlStop);
-  check(!stop.empty() && stop.x == holdTouchRect(s, stopRow).x, "Stop target found by id", o);
-  if (last > 0) {
-    check(itemRect(s, c, 0, last, 0).empty(), "Pause is off screen where Stop is", o);
-    check(holdItemTouch(s, View::PrinterControl, 0, 0, ItemId::ControlStop).empty(), "Stop is off screen where Pause is", o);
-  } else {
-    check(stop.y - primary.bottom() >= 2 * more::kRowPitch - more::kRowGap, "two rows between Pause and Stop", o, stop.y - primary.bottom());
+  check(!scrolls(s, c, 0), "without a smart plug Control is one screen", o);
+  for (uint8_t plug = 0; plug <= 1; ++plug) {
+    const uint8_t last = maxScroll(s, c, plug);
+    const Rect primary = itemRect(s, c, plug, 0, 0);
+    check(!holdItemTouch(s, View::PrinterControl, plug, 0, ItemId::ControlStop).empty(), "Stop is on Control's first screen", o, plug);
+    for (uint8_t scroll = 0; scroll <= last; ++scroll) {
+      const Rect stopRow = itemRect(s, c, plug, scroll, 2), light = itemRect(s, c, plug, scroll, 1);
+      const Rect stop = holdItemTouch(s, View::PrinterControl, plug, scroll, ItemId::ControlStop);
+      if (stop.empty()) { check(stopRow.empty(), "Stop's target goes with its row", o, scroll); continue; }
+      check(stop.x == holdTouchRect(s, stopRow).x && stop.y == stopRow.y, "Stop target found by id", o, scroll);
+      const Rect pause = itemRect(s, c, plug, scroll, 0);
+      // Never next to Pause: the light's whole row is between them.
+      if (!pause.empty())
+        check(!light.empty() && light.y >= pause.bottom() && light.bottom() <= stop.y && stop.y - pause.bottom() >= more::kRowPitch,
+              "the light is between Pause and Stop", o, scroll);
+      check(!intersects(stop, more::tabBand(s)), "Stop clear of the tab bar", o);
+      check(stop.w * stop.h < primary.w * primary.h / 2, "Stop is a smaller target than Pause", o);
+    }
   }
-  check(!intersects(stop, more::tabBand(s)), "Stop clear of the tab bar", o);
-  check(stop.w * stop.h < primary.w * primary.h / 2, "Stop is a smaller target than Pause", o);
   // No other view has a Stop target.
   for (uint8_t i = 0; i < kViewCount; ++i) {
     if (kViews[i].id == View::PrinterControl) continue;
@@ -432,11 +447,33 @@ void checkHonestReadings() {
   check(strcmp(readingsAgeText(t, sizeof(t), true, 47823), "No report from the printer for 13 h") == 0, "hours", t);
   check(strcmp(readingsAgeText(t, sizeof(t), true, 3 * 86400 + 5), "No report from the printer for 3 days") == 0, "days", t);
   // ams_amount_is_never_assumed
-  check(strcmp(trayAmountText(t, sizeof(t), "PLA", true, -1), "PLA · amount unknown") == 0, "unknown amount", t);
+  check(strcmp(trayAmountText(t, sizeof(t), "PLA", true, -1), "PLA") == 0, "unknown amount: only the type", t);
   check(strcmp(trayAmountText(t, sizeof(t), "PLA", true, 65), "PLA · 65% left") == 0, "printer's estimate", t);
-  check(strcmp(trayAmountText(t, sizeof(t), "", true, -1), "Filament · amount unknown") == 0, "no type", t);
+  check(strcmp(trayAmountText(t, sizeof(t), "", true, -1), "Filament") == 0, "no type", t);
   check(strcmp(trayAmountText(t, sizeof(t), nullptr, true, 0), "Filament · 0% left") == 0, "empty spool estimate", t);
   check(strcmp(trayAmountText(t, sizeof(t), "PLA", false, 50), "Empty") == 0, "no spool", t);
+  // the_first_error_never_hides_the_others
+  char a[40];
+  check(strcmp(alertsText(a, sizeof(a), "Nozzle clogged", 1), "Nozzle clogged") == 0, "one error: its words", a);
+  check(strcmp(alertsText(a, sizeof(a), "Nozzle clogged", 3), "Nozzle clogged · 2 more") == 0, "three errors: the first and how many more", a);
+  for (int n = 1; n < 60; ++n) {
+    char longText[96], mixed[96];
+    memset(longText, 'x', (size_t)n); longText[n] = 0;
+    mixed[0] = 0;
+    for (int k = 0; k < n && k < 40; ++k) strcat(mixed, k % 3 ? "x" : "\xC2\xB0");
+    for (int which = 0; which < 2; ++which) {
+      alertsText(a, sizeof(a), which ? mixed : longText, 12);
+      const size_t len = strlen(a);
+      check(len < sizeof(a) && len > 11 && strcmp(a + len - 11, " \xC2\xB7 11 more") == 0, "however long the first error is, the count is whole", a, n);
+      bool whole = true;  // every two-byte character still has both of its bytes
+      for (size_t k = 0; k < len; ++k) {
+        const unsigned char c = (unsigned char)a[k];
+        if (c == 0xC2) { whole = whole && ((unsigned char)a[k + 1] & 0xC0) == 0x80; ++k; }
+        else whole = whole && c < 0x80;
+      }
+      check(whole, "no half characters", a, n);
+    }
+  }
   CalmStatus st;
   st.percent = 0; st.doneAt = ""; st.timerSeconds = 0;
   st.state = CalmState::NoReadings;
@@ -519,13 +556,22 @@ void checkPrintCard(Screen s, const char* o) {
     // Line heights of the display's own faces: 19 px (FONT_BODY) and 23 px (FONT_LARGE). Smaller boxes let the time left
     // be drawn over the job name (WS350, 31 Dec 2026).
     if (cards[k].home) check(c.names.h >= 19, "job name has room", where, c.names.h);
-    check(c.left.w >= 120 && c.left.h >= 23, "time left has room", where, c.left.w, c.left.h);
+    // 31 Dec 2026: the time left is in the kit's 26 px face, the size of the row values that matter.
+    check(c.left.w >= (s.landscape() ? 200 : 120) && c.left.h >= 26, "time left has room", where, c.left.w, c.left.h);
     check(c.doneAt.w >= 120 && c.doneAt.h >= 19, "done-at has room", where, c.doneAt.w, c.doneAt.h);
     check(c.left.x > c.percent.right() && c.doneAt.x == c.left.x && c.doneAt.y >= c.left.bottom(), "time left over done-at beside the percentage", where);
     check(c.bar.w >= 200 && c.bar.h == kProgressH && c.bar.y >= c.percent.bottom(), "progress bar under the numbers", where, c.bar.w);
     check(c.detail.y >= c.bar.bottom() && c.detail.h >= 19, "detail line under the bar", where, c.detail.h);
     check(c.detail.bottom() + 1 <= surface.bottom() - 1, "detail line's glyphs clear the card border", where, c.detail.bottom(), surface.bottom());
   }
+}
+
+// 31 Dec 2026: Printer > Status is one screen: the card and the temperatures. What was a third row, under the fold, is on
+// the card.
+void checkStatusFits(Screen s, const char* o) {
+  const ViewSpec& v = view(View::PrinterStatus);
+  check(!scrolls(s, v, 0), "Status never scrolls", o);
+  check(v.itemCount == 2 && v.items[0].id == ItemId::PrinterCard && v.items[1].id == ItemId::PrinterTemps, "Status: card, temperatures", o);
 }
 
 // 12.3.9 done-at time: fixed while the estimate holds, the same for every
@@ -698,6 +744,7 @@ int main() {
     checkFirstScreenAndHeader(screens[k], names[k]);
     checkCalm(screens[k], names[k]);
     checkPrintCard(screens[k], names[k]);
+    checkStatusFits(screens[k], names[k]);
     checkPairing(screens[k], names[k]);
     for (uint8_t i = 0; i < kViewCount; ++i) {
       const ViewSpec& v = kViews[i];
@@ -707,7 +754,7 @@ int main() {
         // 12.4.0 Local AI tab: 0 cards (one "why not" row) up to more than the most it lists.
         for (uint8_t n = 0; n <= kMaxAiRows + 2; ++n) checkView(screens[k], v, n, names[k], controls[k]);
       } else {
-        checkView(screens[k], v, 0, names[k], controls[k]);
+        for (uint8_t n = 0; n <= (v.optionalLast ? 1 : 0); ++n) checkView(screens[k], v, n, names[k], controls[k]);
       }
     }
   }

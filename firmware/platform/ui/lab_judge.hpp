@@ -751,6 +751,7 @@ struct ChipRow {
 
 struct SheetLayout {
   Box title, later, back, next, up, down, body, status;
+  bool hasLater;       // false with nothing to judge: there is nothing to do later
   bool hasBack, scrolls, reasons;
   uint8_t first, maxFirst, rowCount;
   ChipRow rows[kMaxCriteria];  // a strip page: one per criterion; the Send page: rows[0] is the reasons
@@ -784,8 +785,9 @@ inline void sheetLayout(int w, int h, const LabJudge& j, uint8_t page, uint8_t f
   memset(&L, 0, sizeof(L));
   const bool wide = w >= 400;
   const int laterW = 100, backW = wide ? 120 : 92, nextW = wide ? 140 : 92, footY = h - kTarget - 6;
-  L.later = box(w - kMargin - laterW, 0, laterW, kHeaderH);
-  L.title = box(kTitlePad, 0, L.later.x - kMargin - kTitlePad, kHeaderH);
+  L.hasLater = j.s.ok;
+  if (L.hasLater) L.later = box(w - kMargin - laterW, 0, laterW, kHeaderH);
+  L.title = box(kTitlePad, 0, (L.hasLater ? L.later.x : w) - kMargin - kTitlePad, kHeaderH);
   L.body = box(0, kHeaderH + 4, w, footY - 4 - (kHeaderH + 4));
   L.next = box(w - kMargin - nextW, footY, nextW, kTarget);
   const uint8_t pages = j.pages();
@@ -864,7 +866,7 @@ struct Hit {
 
 inline Hit hitTest(const SheetLayout& L, int x, int y) {
   Hit h = {HitKind::None, 0, 0, box(0, 0, 0, 0)};
-  if (L.later.contains(x, y)) { h.kind = HitKind::Later; h.box = L.later; return h; }
+  if (L.hasLater && L.later.contains(x, y)) { h.kind = HitKind::Later; h.box = L.later; return h; }
   if (L.next.contains(x, y)) { h.kind = HitKind::Next; h.box = L.next; return h; }
   if (L.hasBack && L.back.contains(x, y)) { h.kind = HitKind::Back; h.box = L.back; return h; }
   if (L.scrolls && L.up.contains(x, y)) { h.kind = HitKind::ScrollUp; h.box = L.up; return h; }

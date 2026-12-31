@@ -104,8 +104,7 @@ def validate_rows(hub: str) -> None:
     for gone, label in (('"No smart plug for this printer"', "a reason that did not fit"), ('"%u C"', "a temperature without a degree sign")):
         forbid(hub, gone, label)
     need(hub, '"No smart plug"', "short smart-plug reason")
-    if hub.count('"%u°C"') < 4:
-        raise ValidationError("cooldown and gauge scales must say °C")
+    need(hub, '"%u°C", (unsigned)buzzerSettings.bedCooldownThresholdC', "the cooldown temperature says °C")
     extra = block(hub, "static const char* wtHomeExtra(WsRowView& v)")
     # 12.4.0: Home's bottom row is Local AI's top card (filament moved to the Local AI tab).
     need(extra, "wtHomeSummary(others)", "Home's Local AI row shows the card that matters most")
@@ -119,19 +118,21 @@ def validate_print_status(hub: str) -> None:
     big = block(hub, "static void wtDrawBigPercent(const wsm::Rect& r, uint8_t pct, uint16_t color, uint16_t bg)")
     for needle in ("setFont(tft, FONT_NONE);", "tft.setTextFont(6);", 'uiDrawFit("%",'):
         need(big, needle, "48 px percentage")
-    run = block(hub, "static void wtDrawRunningPrint(const wtl::PrintCardLayout& L, const WtPrint& w)")
-    for needle in ("wtDrawBigPercent(L.percent,", '"%s left"', '"Paused"', "wtDoneAtText(w, done, sizeof(done))",
-                   'snprintf(line, sizeof(line), "Done %s", done);', "wtDrawProgress(L.bar.x, L.bar.y, L.bar.w,",
-                   "wsFitFont(left, L.left.w, FONT_LARGE, FONT_BODY)"):
+    run = block(hub, "static __attribute__((noinline)) void wtDrawRunningPrint(const wtl::PrintCardLayout& L, const WtPrint& w, const char* second)")
+    for needle in ("wtDrawBigPercent(L.percent,", '"%s left"', '"Paused"', "wtDrawProgress(L.bar.x, L.bar.y, L.bar.w,",
+                   "canvas.textWidth(left, UiFont::Fs6) <= slot.w ? UiFont::Fs6 : UiFont::Fs4"):
         need(run, needle, "running-print card")
     home = block(hub, "static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPrint& w)")
     need(home, "wtl::printCardLayout(s, r, true)", "Home card on the shared layout")
-    need(home, "wtDrawRunningPrint(L, w);", "Home card draws the running print")
+    need(home, "wtDrawRunningPrint(L, w, line);", "Home card draws the running print")
+    for needle in ("wtDoneAtText(w, done, sizeof(done))", 'snprintf(line, sizeof(line), "Done %s", done);'):
+        need(home, needle, "Home says when it is done")
     need(home, '"%s · Layer %u of %u"', "Home detail line: printer and layer")
     forbid(home, "L.names.y + ", "the job name drawn below its own line, over the numbers")
     printer = block(hub, "static void wtDrawPrinterCard(const wsm::Screen& s, const wsm::Rect& r, const WtPrint& w)")
     need(printer, "wtl::printCardLayout(s, r, false)", "Printer card on the shared layout")
-    need(printer, "wtDrawRunningPrint(L, w);", "Printer card draws the running print")
+    need(printer, "wtDrawRunningPrint(L, w, layer);", "Printer card draws the running print")
+    need(printer, "wtDrawPrinterNow(L.detail, w);", "31 Dec 2026: the filament in use and the speed, or the first error")
     forbid(printer, 'w.paused ? "Paused" : "Printing"', "the Printing headline the chip already shows")
     done = block(hub, "static bool wtDoneAtText(const WtPrint& w, char* out, size_t len)")
     need(done, "wtl::doneAtEpoch(g_wtDoneAt, w.s->remainingMinutes, (long)now)", "one done-at anchor")
@@ -174,7 +175,7 @@ def validate_kept(hub: str, web: str, layout: str) -> None:
     catalog = web[web.find('static const char kCatalog[] = R"json('):web.find(')json";')]
     ids = re.findall(r'\{"id":"([a-z0-9-]+)"', catalog)
     want = ["home", "printer", "printer-ams", "printer-control", "workshop", "lab-judge", "lab-judge-send", "more", "settings-printer-power", "hardware-auto-off",
-            "settings-network", "system-date-time", "settings-display", "display-clock", "display-gauges", "settings-sounds",
+            "settings-network", "system-date-time", "settings-display", "display-clock", "settings-sounds",
             "display-alerts", "hardware-led", "media-video", "system-portal", "system-update", "system-diagnostics"]
     if ids != want:
         raise ValidationError(f"capture view ids changed: {ids}")

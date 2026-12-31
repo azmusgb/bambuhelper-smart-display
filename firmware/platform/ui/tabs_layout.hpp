@@ -33,6 +33,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 namespace workshop {
 namespace ui {
@@ -75,11 +76,11 @@ enum class ItemId : uint8_t {
   // Home
   HomeCard, HomeTemps, HomeExtra, HomeAi, HomePrinterRow,
   // Printer > Status
-  PrinterCard, PrinterTemps, PrinterDetail,
+  PrinterCard, PrinterTemps,
   // Printer > AMS (one row per tray, repeated)
   AmsTray,
   // Printer > Control
-  ControlPrimary, ControlLight, ControlPower, ControlStop,
+  ControlPrimary, ControlLight, ControlStop, ControlPower,
   // Workshop
   WsAiCard, WsPair, WsInventorySetup, WsHowTo, WsInventory, WsReadiness, WsLoaded, WsReview, WsManage,
   WsTimer, WsTimerLength, WsNote,
@@ -104,6 +105,7 @@ struct ViewSpec {
   const ItemSpec* items;
   uint8_t itemCount;
   bool headRepeat;  // 12.4.0: items[0] repeated for a runtime count (at least once), then items[1..] (Local AI cards)
+  bool optionalLast;  // the last item is there only when the runtime count is not 0 (Printer power needs a smart plug)
 };
 
 #define WT_ITEMS(name) name, static_cast<uint8_t>(sizeof(name) / sizeof(name[0]))
@@ -115,21 +117,23 @@ static const ItemSpec kHomeItems[] = {
   {ItemId::HomeTemps, ItemKind::Temps, RowKind::Info, false, "Temperatures"},
 };
 
+// 31 Dec 2026: one screen, no scrolling: the card says what Home doesn't (layer, filament in use, speed, the last result).
 static const ItemSpec kPrinterStatusItems[] = {
   {ItemId::PrinterCard, ItemKind::Card, RowKind::Info, false, "Status"},
   {ItemId::PrinterTemps, ItemKind::Temps, RowKind::Info, false, "Temperatures"},
-  {ItemId::PrinterDetail, ItemKind::Row, RowKind::Info, false, "Layer"},
 };
 
 static const ItemSpec kPrinterAmsItems[] = {
   {ItemId::AmsTray, ItemKind::Row, RowKind::Info, false, "Slot"},
 };
 
+// 31 Dec 2026: Stop is on the first screen (it was below the fold), with the light's whole row between it and Pause. Printer
+// power is last, and only with a smart plug (optionalLast): without one the row could do nothing.
 static const ItemSpec kPrinterControlItems[] = {
   {ItemId::ControlPrimary, ItemKind::Primary, RowKind::Action, false, "Pause print"},
   {ItemId::ControlLight, ItemKind::Row, RowKind::Toggle, false, "Chamber light"},
-  {ItemId::ControlPower, ItemKind::Row, RowKind::Action, false, "Printer power"},
   {ItemId::ControlStop, ItemKind::Hold, RowKind::Action, false, "Stop print"},
+  {ItemId::ControlPower, ItemKind::Row, RowKind::Action, false, "Printer power"},
 };
 
 // 12.4.0: the third tab is Local AI. Its cards come first (one row each, at least one: All clear or why there
@@ -170,13 +174,13 @@ static const ItemSpec kHomeIdleItems[] = {
 };
 
 static const ViewSpec kViews[] = {
-  {View::Home, Tab::Home, false, true, false, "Home", WT_ITEMS(kHomeItems), false},
-  {View::PrinterStatus, Tab::Printer, true, true, false, "Printer", WT_ITEMS(kPrinterStatusItems), false},
-  {View::PrinterAms, Tab::Printer, true, true, true, "Printer", WT_ITEMS(kPrinterAmsItems), false},
-  {View::PrinterControl, Tab::Printer, true, true, false, "Printer", WT_ITEMS(kPrinterControlItems), false},
-  {View::WorkshopSetup, Tab::Workshop, false, true, false, "Local AI", WT_ITEMS(kWorkshopSetupItems), true},
-  {View::WorkshopInventory, Tab::Workshop, false, true, false, "Local AI", WT_ITEMS(kWorkshopInventoryItems), true},
-  {View::HomeIdle, Tab::Home, false, false, false, "Home", WT_ITEMS(kHomeIdleItems), false},
+  {View::Home, Tab::Home, false, true, false, "Home", WT_ITEMS(kHomeItems), false, false},
+  {View::PrinterStatus, Tab::Printer, true, true, false, "Printer", WT_ITEMS(kPrinterStatusItems), false, false},
+  {View::PrinterAms, Tab::Printer, true, true, true, "Printer", WT_ITEMS(kPrinterAmsItems), false, false},
+  {View::PrinterControl, Tab::Printer, true, true, false, "Printer", WT_ITEMS(kPrinterControlItems), false, true},
+  {View::WorkshopSetup, Tab::Workshop, false, true, false, "Local AI", WT_ITEMS(kWorkshopSetupItems), true, false},
+  {View::WorkshopInventory, Tab::Workshop, false, true, false, "Local AI", WT_ITEMS(kWorkshopInventoryItems), true, false},
+  {View::HomeIdle, Tab::Home, false, false, false, "Home", WT_ITEMS(kHomeIdleItems), false, false},
 };
 
 #undef WT_ITEMS
@@ -206,9 +210,10 @@ inline uint8_t headRows(uint8_t runtimeCount) {
   return runtimeCount == 0 ? 1 : (runtimeCount > kMaxAiRows ? kMaxAiRows : runtimeCount);
 }
 
-// Number of items shown. Repeating views take the runtime count.
+// Number of items shown. Repeating views take the runtime count; Control takes 1 for its optional last item, else 0.
 inline uint8_t itemCount(const ViewSpec& v, uint8_t runtimeCount) {
   if (v.headRepeat) return static_cast<uint8_t>(headRows(runtimeCount) + v.itemCount - 1);
+  if (v.optionalLast) return static_cast<uint8_t>(v.itemCount - (runtimeCount ? 0 : 1));
   if (!v.repeat) return v.itemCount;
   return runtimeCount > kMaxAmsRows ? kMaxAmsRows : runtimeCount;
 }
@@ -403,6 +408,18 @@ inline Rect tempCellRect(Screen s, const Rect& area, uint8_t i) {
   return makeRect(area.x, area.y + i * more::kRowPitch, area.w, more::kRowH);
 }
 
+// In the landscape strip a cell is two lines: the name, then the value under it, each with the cell's width (31 Dec 2026:
+// side by side, neither "Nozzle" nor "Chamber" fitted). The diode is on the name's line.
+static const int16_t kTempDiodeW = 22;
+inline Rect tempNameRect(const Rect& cell) {
+  const Rect r = more::rowSurface(cell);
+  return makeRect(cell.x + kTempDiodeW, r.y + 5, cell.w - kTempDiodeW - 8, 14);
+}
+inline Rect tempValueRect(const Rect& cell) {
+  const Rect r = more::rowSurface(cell);
+  return makeRect(cell.x + kTempDiodeW, r.y + 20, cell.w - kTempDiodeW - 8, 21);
+}
+
 // Primary button: drawn across the row; the whole row is the target.
 inline Rect primaryDrawRect(const Rect& row) { return row; }  // the kit's 48 px Button is the whole row
 
@@ -424,16 +441,17 @@ inline int cardChevronX(const Rect& card) { return card.right() - 16; }
 
 // Print status card while a print runs (12.3.9). Home's card (112 px,
 // tappable, with a chevron) also has the job name on top; Printer > Status
-// (two slots in landscape) has the job name as its detail line. The parts are
-// laid out in an 88 px block (Printer) or a 97 px block (Home), centred in
-// taller cards. A text line is 19 px high in FONT_BODY and 23 px in FONT_LARGE.
+// (two slots in landscape) has the layer beside the percentage, and the
+// filament in use and the speed as its detail line. The parts are laid out in
+// an 88 px block (Printer) or a 97 px block (Home), centred in taller cards. A
+// text line is 19 px high in FONT_BODY; the time left is in the kit's 26 px face.
 struct PrintCardLayout {
   Rect names;    // Home only: the job name
   Rect percent;  // the digits in the 48 px numeric font, then "%"
   Rect left;     // "12h 53m left", or "Paused"
-  Rect doneAt;   // "Done 9:09 AM"
+  Rect doneAt;   // Home: "Done 9:09 AM"; Printer: "Layer 12 of 340"
   Rect bar;      // progress bar
-  Rect detail;   // Home: printer name and layer, or the first error; Printer: the job name
+  Rect detail;   // Home: printer name and layer; Printer: filament in use and speed; both: the first error instead
 };
 
 static const int16_t kPercentW = 116;  // "100" in font 6 (3 x 27 px) and "%" in 19 px
@@ -451,8 +469,8 @@ inline PrintCardLayout printCardLayout(Screen s, const Rect& card, bool home) {
   const int colX = x + kPercentW + 8, colW = x + w - colX;
   c.names = home ? makeRect(x, y, w, 19) : makeRect(0, 0, 0, 0);
   c.percent = makeRect(x, y + top, kPercentW, kPercentH + 6);
-  c.left = makeRect(colX, y + top + 2, colW, 23);
-  c.doneAt = makeRect(colX, y + top + 25, colW, 19);
+  c.left = makeRect(colX, y + top, colW, 27);
+  c.doneAt = makeRect(colX, y + top + 27, colW, 19);
   c.bar = makeRect(x, y + top + kPercentH + (home ? 6 : 10), w, kProgressH);
   c.detail = makeRect(x, c.bar.bottom() + 2, w, 19);
   return c;
@@ -835,7 +853,7 @@ struct CalmStatus {
 // ---------------------------------------------------------------------------
 // A connected printer is not the same as a printer the display has heard from. These say only what the printer's
 // recent report backs: a missing temperature is "--", never 0°; "Ready" needs a recent report that says idle; and an
-// AMS tray's amount is the printer's own estimate or "amount unknown", never an assumed 1000 g spool.
+// AMS tray's amount is the printer's own estimate or nothing at all, never an assumed 1000 g spool.
 
 // "26°", "150° / 220°" while heating (withTarget), or "--" with no recent report.
 inline char* temperatureText(char* out, size_t len, bool fresh, float now, float want, bool withTarget) {
@@ -873,13 +891,31 @@ inline char* readingsAgeText(char* out, size_t len, bool everRead, unsigned long
   return out;
 }
 
-// An AMS tray's row value: "Empty", "PLA · 65% left" (the printer's estimate), or "PLA · amount unknown".
+// An AMS tray's row value: "Empty", "PLA · 65% left" (the printer's estimate), or "PLA" when it has none (31 Dec 2026: a
+// spool without a Bambu tag never has one, so "amount unknown" stood on every row and said nothing).
 inline char* trayAmountText(char* out, size_t len, const char* type, bool present, int remain) {
   if (!out || !len) return out;
   const char* name = type && type[0] ? type : "Filament";
   if (!present) snprintf(out, len, "Empty");
   else if (remain >= 0) snprintf(out, len, "%s · %d%% left", name, remain > 100 ? 100 : remain);
-  else snprintf(out, len, "%s · amount unknown", name);
+  else snprintf(out, len, "%s", name);
+  return out;
+}
+
+// The printer's first error and how many more there are ("Nozzle clogged · 2 more"). A long error is cut, at a whole
+// character, so the count is always there.
+inline char* alertsText(char* out, size_t len, const char* first, unsigned alerts) {
+  if (!out || !len) return out;
+  char more[20];
+  more[0] = 0;
+  if (alerts > 1) snprintf(more, sizeof(more), " \xC2\xB7 %u more", alerts - 1);
+  size_t n = first ? strlen(first) : 0;
+  const size_t room = len - 1 > strlen(more) ? len - 1 - strlen(more) : 0;
+  if (n > room) {
+    n = room;
+    while (n && (static_cast<unsigned char>(first[n]) & 0xC0) == 0x80) --n;
+  }
+  snprintf(out, len, "%.*s%s", static_cast<int>(n), first ? first : "", more);
   return out;
 }
 

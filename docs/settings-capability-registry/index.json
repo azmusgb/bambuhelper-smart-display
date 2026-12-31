@@ -6,6 +6,7 @@
     "PHYSICAL",
     "PHYSICAL-EXPERT",
     "PORTAL-INPUT",
+    "PORTAL-LEGACY",
     "BOARD-N/A"
   ],
   "routeMetaFields": {

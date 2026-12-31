@@ -222,6 +222,83 @@ static void checkHomeTop() {
         "home_top: an empty list leaves both rows empty (All clear is the UI's)");
 }
 
+// 31 Dec 2026: Pi Hub said "No picture from the printer camera" while this display's own Camera page showed one. A warning
+// this display has just disproved is left out here, and nowhere else; every other warning opens a sheet that says it in
+// full, with the button that does something about it.
+static void checkWarnings() {
+  const char* cam = "pi:No picture from the printer camera";
+  Need n[3] = {need(cam, Tone::Warning, "No picture from the pri\xE2\x80\xA6"), need("pi:source:hms:0300-0200", Tone::Bad, "Nozzle clogged"),
+               need("pi:lab:print-lab:E-021", Tone::Attention, "E-021: Judge the print")};
+  setNeed(n[0], cam, Tone::Warning, n[0].title, "Neither camera bridge has a picture.", "Pi Hub");
+  CHECK(isCameraNeed(n[0].id) && isCameraNeed(cam) && !isCameraNeed(n[1].id) && !isCameraNeed("pi:No picture") && !isCameraNeed(nullptr),
+        "the camera's warning, by its id as this display keeps it (cut to 31 characters)");
+
+  HomeTop t;
+  homeTop(n, 3, true, nullptr, 0, nullptr, 3, t);
+  CHECK(t.rows == 2 && !strcmp(t.row[0].title, "No camera picture") && t.others == 1, "the camera's warning in words that fit the row");
+  CHECK(!strcmp(t.row[0].text, "Neither camera bridge has a picture."), "and its cause as sent");
+  homeTop(n, 3, true, nullptr, 0, nullptr, 3, t, true);
+  CHECK(t.rows == 2 && !strcmp(t.row[0].title, "Nozzle clogged") && !strcmp(t.row[1].id, "pi:lab:print-lab:E-021") && t.others == 0,
+        "this display has a picture: the warning is left out and not counted");
+  homeTop(n, 1, true, nullptr, 0, nullptr, 4, t, true);
+  CHECK(t.rows == 0 && t.fromNeeds && t.others == 3, "the ones Pi Hub didn't send still count");
+  int8_t out[2];
+  bool fromNeeds = false;
+  uint8_t others = 9;
+  CHECK(homeSummaryTop(n, 3, true, nullptr, 0, out, fromNeeds, others, nullptr, 0, true) == 2 && out[0] == 1 && out[1] == 2 && others == 0,
+        "the same choice for the list");
+
+  // A print to judge opens its sheet from Home: Pi Hub names the run in the need's id, the card carries it.
+  Card lab[2] = {card("weather"), card("lab")};
+  copyUtf8(lab[1].ask, sizeof(lab[1].ask), "lab-judge");
+  copyUtf8(lab[1].run, sizeof(lab[1].run), "E-021");
+  homeTop(n, 3, true, lab, 2, nullptr, 3, t, true);
+  CHECK(t.card[0] == -1 && t.card[1] == 1, "the print to judge is linked to its card");
+  copyUtf8(lab[1].run, sizeof(lab[1].run), "E-02");
+  homeTop(n, 3, true, lab, 2, nullptr, 3, t, true);
+  CHECK(t.card[1] == -1, "another run's card isn't");
+
+  CHECK(!pictureFresh(5000, 0), "no picture yet");
+  CHECK(pictureFresh(5000, 4000) && pictureFresh(1000 + kPictureFreshMs - 1, 1000) && !pictureFresh(1000 + kPictureFreshMs, 1000), "a picture counts for half an hour");
+  CHECK(pictureFresh(500, 0xFFFFFF00UL), "over the clock's wrap");
+
+  CHECK(needGo(n[0].id) == NeedGo::Camera && needGo(n[1].id) == NeedGo::Printer, "camera and printer errors have a page here");
+  CHECK(needGo("pi:The printer is paused") == NeedGo::None && needGo("localai:x") == NeedGo::None && needGo("") == NeedGo::None && needGo(nullptr) == NeedGo::None,
+        "nothing is offered for a warning this display can do nothing about");
+
+  // The third tab's card: what is still true here, never "Needs you" over a warning this display left out.
+  Card c = card("needs");
+  copyUtf8(c.id, sizeof(c.id), "needs-1");
+  copyUtf8(c.title, sizeof(c.title), "Needs you");
+  copyUtf8(c.text, sizeof(c.text), "No picture from the printer camera");
+  c.tone = Tone::Attention;
+  Card shown = c;
+  homeTop(n, 1, true, nullptr, 0, nullptr, 1, t, true);
+  needsCard(shown, t);
+  CHECK(!strcmp(shown.title, "All clear") && shown.tone == Tone::Ok && !strcmp(shown.text, "Nothing about printing needs you."), "nothing left: all clear");
+  CHECK(cardTap(shown, true, false) == CardTap::None, "and nothing to open");
+  shown = c;
+  homeTop(n, 3, true, nullptr, 0, nullptr, 3, t, true);
+  needsCard(shown, t);
+  CHECK(!strcmp(shown.title, "Needs you") && !strcmp(shown.text, "Nozzle clogged") && cardTap(shown, true, false) == CardTap::Need, "else the first one left, and a tap opens it");
+  CHECK(needsOpens(shown, t) == &t.row[0], "the warning that opens is the one it names, in full");
+  Card unread = card("needs");
+  copyUtf8(unread.id, sizeof(unread.id), "needs-unread");
+  unread.tone = Tone::Info;
+  homeTop(n, 0, true, nullptr, 0, nullptr, 0, t);
+  needsCard(unread, t);
+  CHECK(!strcmp(unread.id, "needs-unread") && unread.tone == Tone::Info && cardTap(unread, true, false) == CardTap::None, "\"Printer not read\" stays as sent");
+  shown = c;
+  homeTop(nullptr, 0, false, nullptr, 0, nullptr, 0, t);
+  needsCard(shown, t);
+  CHECK(!strcmp(shown.title, "Needs you"), "without Pi Hub's list the card is as sent");
+  CHECK(cardTap(shown, true, false) == CardTap::Need && needsOpens(shown, t) == &shown, "and a tap opens its own words, never nothing");
+  unread.tone = Tone::Attention;
+  homeTop(n, 3, true, nullptr, 0, nullptr, 3, t, true);
+  needsCard(unread, t);
+  CHECK(cardTap(unread, true, false) == CardTap::Need && needsOpens(unread, t) == &unread, "nor another warning when the card kept its own words");
+}
+
 // Display on Pi Hub, step 2: the second backend, its key, pictures, and the eight-card cap.
 static void checkPiHub() {
   CHECK(backendFrom(nullptr) == Backend::LocalAi && backendFrom("") == Backend::LocalAi &&
@@ -415,6 +492,7 @@ int main() {
   checkNeedsAndLab();
   checkPiHub();
   checkHomeTop();
+  checkWarnings();
   checkPlate();
   checkClock();
   std::printf("localai-feed smoke: %s (%d checks)\n", failures ? "FAIL" : "PASS", checks);

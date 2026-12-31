@@ -1,6 +1,7 @@
 #include "workshop_update_service.h"
 
 #include "bambu_mqtt.h"
+#include "recovery_manager.h"
 #include "smart_home_build.h"
 #include "wifi_manager.h"
 #include "workshop_platform_bridge.h"
@@ -597,6 +598,7 @@ void performInstall() {
         markMqttReinitPending();
         return;
     }
+    recoveryArmCandidateBoot();  // if the new build doesn't stay up, this one is started again
 
     portENTER_CRITICAL(&g_updateMux);
     g_runtime.phase = UpdatePhase::RebootRequired;

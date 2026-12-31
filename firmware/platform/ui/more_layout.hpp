@@ -12,8 +12,9 @@
 // - one 44 px header on every page, Back at top-left going to the parent;
 // - the tab bar is drawn and live on every page and nothing else sits on it;
 // - single-line rows, 44 px tall, every touch target at least 44 x 44;
-// - long pages scroll a row at a time with visible up/down buttons in the
-//   header (no gestures, no hidden zones);
+// - long pages scroll a row at a time: with visible up/down buttons in the
+//   header, or (31 Dec 2026) by dragging the list. No hidden zones: nothing
+//   can only be reached by a gesture;
 // - (12.3.6) the tab bar's touch zone starts kTabGuard px below its drawn
 //   top, so a tap that lands just under the bottom row's control does
 //   nothing instead of switching tabs;
@@ -99,8 +100,7 @@ enum class PageId : uint8_t {
   Network,
   TimeLocale,
   Display,
-  ClockSchedule,
-  Gauges,
+  Night,
   SoundAlerts,
   Alerts,
   StatusLight,
@@ -139,22 +139,15 @@ enum class RowId : uint8_t {
   // Auto power-off
   AutoOffEnabled, AutoOffDelay, AutoOffDoor,
   // Network
-  WifiStatus, WifiSignal, AddressMode, MdnsEnabled, ShowIpAtBoot, TimeLocaleNav,
+  WifiStatus, WifiSignal, AddressMode, MdnsEnabled, ShowIpAtBoot,
   // Time & locale
   TimeZone, Clock24h, DateFormat,
   // Display
-  Brightness, StandbyBrightness, ClockScheduleNav, GaugesNav, AfterPrint, FinishTimeout, DoorAck,
-  KeepPrintScreen, FinishTime, TimeReadout, AnimatedBar, SmallLabels, FanReadout, StatusReadout,
-  Theme, AmbientHome, Rotation,
-  // Clock & schedule
-  NightMode, NightBrightness, NightStart, NightEnd, PongClock, ClockTimeSize, ClockDateSize,
-  ClockShowDate, ClockInfo, ClockTimeColor, ClockDateColor,
-  // Gauges
-  GaugeSelect, GaugeArc, GaugeLabel, GaugeValue, NozzleScale, BedScale, ChamberScale, PowerScale,
-  Smoothing, WarnAt, WarnColor, GaugeDefaults, Ams8Slot, Ams9Slot, SplitView, SplitForce, AmsTrayTypes,
+  Brightness, NightNav, TimeLocaleNav, AmbientHome, Rotation,
+  // Night mode
+  NightMode, NightBrightness, NightStart, NightEnd,
   // Sound & Alerts
   EventSounds, TouchSounds, Volume, QuietStart, QuietEnd, AlertsNav, StatusLightNav, SpeakerTest,
-  MicTest, Recorder, VideoTestNav,
   // Printer alerts
   HmsEnabled, HmsSeverity, HmsPresent, HmsLookup, AlertGlow, AlertSound, AlertLight, AlertWake,
   GlowMode, GlowStyle, GlowDuration, GlowColor,
@@ -166,9 +159,9 @@ enum class RowId : uint8_t {
   // Local Portal
   PortalAddress, PortalName, PortalCode, PortalSignIn, PortalCodeKey,
   // Updates & About
-  Version, UpdateAction, UpdateChannel, DateTimeNow, HealthNav,
+  Version, UpdateAction, UpdateChannel, DateTimeNow, HealthNav, VideoTestNav,
   // Device health
-  HealthTouch, HealthRecovery, HealthPrinter, HealthUptime,
+  HealthTouch, HealthRecovery, HealthPrinter, HealthUptime, MicTest, Recorder,
   Count
 };
 
@@ -215,7 +208,6 @@ static const RowSpec kNetworkRows[] = {
   {RowId::AddressMode, RowKind::Info, "Address", PageId::Root},
   {RowId::MdnsEnabled, RowKind::Toggle, "Name on network", PageId::Root},
   {RowId::ShowIpAtBoot, RowKind::Toggle, "Show address at start", PageId::Root},
-  {RowId::TimeLocaleNav, RowKind::Nav, "Time & locale", PageId::TimeLocale},
 };
 
 static const RowSpec kTimeLocaleRows[] = {
@@ -224,58 +216,21 @@ static const RowSpec kTimeLocaleRows[] = {
   {RowId::DateFormat, RowKind::Choice, "Date format", PageId::Root},
 };
 
+// 31 Dec 2026: only what changes something on this display. The settings of the old gauge and clock screens (themes, gauges,
+// standby, finish screen, clock faces) did nothing here any more; they are on the web page.
 static const RowSpec kDisplayRows[] = {
   {RowId::Brightness, RowKind::Stepper, "Brightness", PageId::Root},
-  {RowId::StandbyBrightness, RowKind::Choice, "Standby", PageId::Root},  // a named choice ("Screen off", 25 to 100 %): the Picker
-  {RowId::ClockScheduleNav, RowKind::Nav, "Clock & schedule", PageId::ClockSchedule},
-  {RowId::GaugesNav, RowKind::Nav, "Gauges", PageId::Gauges},
-  {RowId::AfterPrint, RowKind::Choice, "After a print", PageId::Root},
-  {RowId::FinishTimeout, RowKind::Choice, "Finish screen", PageId::Root},
-  {RowId::DoorAck, RowKind::Toggle, "Wait for door", PageId::Root},
-  {RowId::KeepPrintScreen, RowKind::Toggle, "Stay on printer", PageId::Root},
-  {RowId::FinishTime, RowKind::Toggle, "Show finish time", PageId::Root},
-  {RowId::TimeReadout, RowKind::Choice, "Time shown", PageId::Root},
-  {RowId::AnimatedBar, RowKind::Toggle, "Animated progress", PageId::Root},
-  {RowId::SmallLabels, RowKind::Toggle, "Small labels", PageId::Root},
-  {RowId::FanReadout, RowKind::Choice, "Fan readout", PageId::Root},
-  {RowId::StatusReadout, RowKind::Toggle, "Status readout", PageId::Root},
-  {RowId::Theme, RowKind::Choice, "Colour theme", PageId::Root},
+  {RowId::NightNav, RowKind::Nav, "Night mode", PageId::Night},
+  {RowId::TimeLocaleNav, RowKind::Nav, "Time & locale", PageId::TimeLocale},
   {RowId::AmbientHome, RowKind::Toggle, "Calm idle screen", PageId::Root},
   {RowId::Rotation, RowKind::Action, "Rotation", PageId::Root},
 };
 
-static const RowSpec kClockScheduleRows[] = {
+static const RowSpec kNightRows[] = {
   {RowId::NightMode, RowKind::Toggle, "Night mode", PageId::Root},
   {RowId::NightBrightness, RowKind::Stepper, "Night brightness", PageId::Root},
   {RowId::NightStart, RowKind::Choice, "Night starts", PageId::Root},
   {RowId::NightEnd, RowKind::Choice, "Night ends", PageId::Root},
-  {RowId::PongClock, RowKind::Toggle, "Animated clock", PageId::Root},
-  {RowId::ClockTimeSize, RowKind::Choice, "Time size", PageId::Root},
-  {RowId::ClockDateSize, RowKind::Choice, "Date size", PageId::Root},
-  {RowId::ClockShowDate, RowKind::Toggle, "Show date", PageId::Root},
-  {RowId::ClockInfo, RowKind::Toggle, "Name and address", PageId::Root},
-  {RowId::ClockTimeColor, RowKind::Choice, "Time colour", PageId::Root},
-  {RowId::ClockDateColor, RowKind::Choice, "Date colour", PageId::Root},
-};
-
-static const RowSpec kGaugesRows[] = {
-  {RowId::GaugeSelect, RowKind::Choice, "Gauge", PageId::Root},
-  {RowId::GaugeArc, RowKind::Choice, "Arc colour", PageId::Root},
-  {RowId::GaugeLabel, RowKind::Choice, "Label colour", PageId::Root},
-  {RowId::GaugeValue, RowKind::Choice, "Value colour", PageId::Root},
-  {RowId::NozzleScale, RowKind::Stepper, "Nozzle scale", PageId::Root},
-  {RowId::BedScale, RowKind::Stepper, "Bed scale", PageId::Root},
-  {RowId::ChamberScale, RowKind::Stepper, "Chamber scale", PageId::Root},
-  {RowId::PowerScale, RowKind::Stepper, "Power scale", PageId::Root},
-  {RowId::Smoothing, RowKind::Choice, "Smoothing", PageId::Root},
-  {RowId::WarnAt, RowKind::Stepper, "Warn at", PageId::Root},
-  {RowId::WarnColor, RowKind::Choice, "Warning colour", PageId::Root},
-  {RowId::GaugeDefaults, RowKind::Action, "Gauge defaults", PageId::Root},
-  {RowId::Ams8Slot, RowKind::Toggle, "8-slot AMS (wide)", PageId::Root},
-  {RowId::Ams9Slot, RowKind::Toggle, "9-slot AMS (tall)", PageId::Root},
-  {RowId::SplitView, RowKind::Toggle, "Split view", PageId::Root},
-  {RowId::SplitForce, RowKind::Toggle, "Always split", PageId::Root},
-  {RowId::AmsTrayTypes, RowKind::Toggle, "AMS tray types", PageId::Root},
 };
 
 static const RowSpec kSoundAlertsRows[] = {
@@ -287,9 +242,6 @@ static const RowSpec kSoundAlertsRows[] = {
   {RowId::QuietStart, RowKind::Choice, "Quiet from", PageId::Root},
   {RowId::QuietEnd, RowKind::Choice, "Quiet until", PageId::Root},
   {RowId::SpeakerTest, RowKind::Action, "Speaker test", PageId::Root},
-  {RowId::MicTest, RowKind::Action, "Microphone", PageId::Root},
-  {RowId::Recorder, RowKind::Action2, "Recorder", PageId::Root},
-  {RowId::VideoTestNav, RowKind::Nav, "Video test", PageId::VideoTest},
 };
 
 static const RowSpec kAlertsRows[] = {
@@ -337,6 +289,7 @@ static const RowSpec kUpdatesAboutRows[] = {
   {RowId::UpdateChannel, RowKind::Toggle, "Test builds", PageId::Root},
   {RowId::DateTimeNow, RowKind::Info, "Date & time", PageId::Root},
   {RowId::HealthNav, RowKind::Nav, "Device health", PageId::DeviceHealth},
+  {RowId::VideoTestNav, RowKind::Nav, "Video test", PageId::VideoTest},
 };
 
 static const RowSpec kDeviceHealthRows[] = {
@@ -345,6 +298,8 @@ static const RowSpec kDeviceHealthRows[] = {
   {RowId::WifiSignal, RowKind::Info, "Wi-Fi signal", PageId::Root},
   {RowId::HealthPrinter, RowKind::Info, "Printer link", PageId::Root},
   {RowId::HealthUptime, RowKind::Info, "Uptime", PageId::Root},
+  {RowId::MicTest, RowKind::Action, "Microphone", PageId::Root},
+  {RowId::Recorder, RowKind::Action2, "Recorder", PageId::Root},
 };
 
 // Tile order on the More root.
@@ -359,14 +314,13 @@ static const PageSpec kPages[] = {
   {PageId::PrinterPower, PageId::Root, 1, PageLayout::List, "Printer & Power", "More", "settings-printer-power", WS_ROWS(kPrinterPowerRows)},
   {PageId::AutoOff, PageId::PrinterPower, 2, PageLayout::List, "Auto power-off", "Power", "hardware-auto-off", WS_ROWS(kAutoOffRows)},
   {PageId::Network, PageId::Root, 1, PageLayout::List, "Network", "More", "settings-network", WS_ROWS(kNetworkRows)},
-  {PageId::TimeLocale, PageId::Network, 2, PageLayout::List, "Time & locale", "Network", "system-date-time", WS_ROWS(kTimeLocaleRows)},
+  {PageId::TimeLocale, PageId::Display, 2, PageLayout::List, "Time & locale", "Display", "system-date-time", WS_ROWS(kTimeLocaleRows)},
   {PageId::Display, PageId::Root, 1, PageLayout::List, "Display", "More", "settings-display", WS_ROWS(kDisplayRows)},
-  {PageId::ClockSchedule, PageId::Display, 2, PageLayout::List, "Clock & schedule", "Display", "display-clock", WS_ROWS(kClockScheduleRows)},
-  {PageId::Gauges, PageId::Display, 2, PageLayout::List, "Gauges", "Display", "display-gauges", WS_ROWS(kGaugesRows)},
+  {PageId::Night, PageId::Display, 2, PageLayout::List, "Night mode", "Display", "display-clock", WS_ROWS(kNightRows)},
   {PageId::SoundAlerts, PageId::Root, 1, PageLayout::List, "Sound & Alerts", "More", "settings-sounds", WS_ROWS(kSoundAlertsRows)},
   {PageId::Alerts, PageId::SoundAlerts, 2, PageLayout::List, "Printer alerts", "Sound", "display-alerts", WS_ROWS(kAlertsRows)},
   {PageId::StatusLight, PageId::SoundAlerts, 2, PageLayout::List, "Status light", "Sound", "hardware-led", WS_ROWS(kStatusLightRows)},
-  {PageId::VideoTest, PageId::SoundAlerts, 2, PageLayout::Video, "Video test", "Sound", "media-video", WS_ROWS(kVideoRows)},
+  {PageId::VideoTest, PageId::UpdatesAbout, 2, PageLayout::Video, "Video test", "About", "media-video", WS_ROWS(kVideoRows)},
   {PageId::LocalPortal, PageId::Root, 1, PageLayout::List, "Local Portal", "More", "system-portal", WS_ROWS(kLocalPortalRows)},
   {PageId::UpdatesAbout, PageId::Root, 1, PageLayout::List, "Updates & About", "More", "system-update", WS_ROWS(kUpdatesAboutRows)},
   {PageId::DeviceHealth, PageId::UpdatesAbout, 2, PageLayout::List, "Device health", "About", "system-diagnostics", WS_ROWS(kDeviceHealthRows)},
@@ -601,7 +555,8 @@ inline Rect valueRect(Screen s, const Rect& row, RowKind kind) {
   if (kind == RowKind::Toggle) right = partDrawRect(s, row, kind, Part::Whole).x - kKitSwitchWord;
   if (kind == RowKind::Action) right = partDrawRect(s, row, kind, Part::Whole).x - 8;
   if (kind == RowKind::Action2) right = partDrawRect(s, row, kind, Part::ActionA).x - 8;
-  const int left = row.x + 12 + labelShare;
+  // Two buttons leave little room on the wide screen, and that row's label is short.
+  const int left = row.x + 12 + (kind == RowKind::Action2 && s.landscape() ? 92 : labelShare);
   return makeRect(left, row.y, right - left, row.h);
 }
 

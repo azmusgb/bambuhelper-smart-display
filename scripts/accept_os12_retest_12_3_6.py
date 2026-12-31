@@ -124,13 +124,13 @@ def run_audio(client: Client, evidence: dict) -> None:
     print("\nAUDIO / MICROPHONE / RECORDER (failed on 12.3.5)")
     show_native_media_view(client, "media", evidence["navigationObservations"])
     evidence["speakerActiveDiagnostics"] = run_speaker_diagnostic(client, initial)
+    show_native_media_view(client, "lab", evidence["navigationObservations"])
     mic = run_microphone_diagnostic(client, initial)
     evidence["microphone"] = mic
     if isinstance(mic["baselinePeak"], int) and isinstance(mic["stimulatedPeak"], int):
         evidence["microphonePeakIncreased"] = mic["stimulatedPeak"] > mic["baselinePeak"]
     ask(observations, "microphone_level_responds", questions)
 
-    show_native_media_view(client, "lab", evidence["navigationObservations"])
     ask(observations, "native_media_lab_view_visible", questions)
     evidence["recorderDiagnostics"] = run_recorder_diagnostic(client, initial)
     ask(observations, "recording_intelligible", questions)
