@@ -193,13 +193,6 @@ void checkRow(Screen s, PageId id, uint8_t scroll, uint8_t r, const Rect& row, c
   if (spec.kind != RowKind::Stepper && spec.kind != RowKind::Action2) {
     check(valueRect(s, row, spec.kind).w > 40 || spec.kind == RowKind::Action, "value slot has room", where);
   }
-  if (spec.kind == RowKind::Action2 && s.landscape()) {
-    // 31 Dec 2026: the Recorder's "Up to 5 s" showed as "Up..." on the WS350: 37 px were left of its two buttons.
-    const Rect value = valueRect(s, row, spec.kind);
-    check(value.w >= 120, "words beside two buttons have room", where, value.w);
-    check(value.x - 8 - labelRect(s, row, spec.kind).x >= 80, "and so has the label", where, value.x);
-    check(value.right() <= partDrawRect(s, row, spec.kind, Part::ActionA).x - 8, "clear of the first button", where);
-  }
   if (spec.kind == RowKind::Toggle) {
     // 12.2.1: the only thing between a toggle's label and its switch is the
     // optional value text, and an empty value draws nothing (12.2.0 drew an
@@ -210,6 +203,29 @@ void checkRow(Screen s, PageId id, uint8_t scroll, uint8_t r, const Rect& row, c
     check(labelRect(s, row, spec.kind).right() <= sw.x - 8, "toggle label clear of the switch", where);
     check(!drawsValueText("") && !drawsValueText(nullptr), "toggle with no value draws nothing beside the switch", where);
   }
+}
+
+// 31 Dec 2026: a row's words get the room its label leaves. A fixed 200 px label column cut "Up to 5 s" to "Up...",
+// "bambuhelper.local" to "bambuhelper.lo..." and a warning's title on Home, with empty room beside them.
+void checkSplit() {
+  const Screen s = makeScreen(480, 320);
+  const Rect row = makeRect(8, 100, 464, 48);
+  const RowKind kinds[] = {RowKind::Info, RowKind::Nav, RowKind::Choice, RowKind::Code, RowKind::Toggle, RowKind::Action, RowKind::Action2};
+  for (RowKind k : kinds)
+    for (int need = 0; need <= 480; ++need) {
+      const RowSplit r = splitRow(labelRect(s, row, k), valueRect(s, row, k), need);
+      check(r.value.right() == valueRect(s, row, k).right(), "the words end where they did", "split", need);
+      check(r.labelW <= labelRect(s, row, k).w && r.labelW >= 0, "the label stays left of the control", "split", need);
+      check(labelRect(s, row, k).x + r.labelW + 12 <= r.value.x || r.value.w == 0, "12 px between label and words", "split", need);
+      if (need <= valueRect(s, row, k).x - 8 - labelRect(s, row, k).x && need <= labelRect(s, row, k).w)
+        check(r.labelW >= need && r.value.w >= valueRect(s, row, k).w - 4, "a label that fits loses nothing, and neither do its words", "split", need);
+    }
+  check(splitRow(labelRect(s, row, RowKind::Action2), valueRect(s, row, RowKind::Action2), 72).value.w >= 120, "Recorder: Up to 5 s", "split");
+  check(splitRow(labelRect(s, row, RowKind::Toggle), valueRect(s, row, RowKind::Toggle), 132).value.w >= 170, "Name on network: bambuhelper.local", "split");
+  const RowSplit home = splitRow(labelRect(s, row, RowKind::Nav), valueRect(s, row, RowKind::Nav), 205);
+  check(home.labelW >= 205 && home.value.w >= 150, "Home: Failure detection is blind", "split", home.labelW, home.value.w);
+  const RowSplit both = splitRow(labelRect(s, row, RowKind::Nav), valueRect(s, row, RowKind::Nav), 400);
+  check(both.labelW >= 240 && both.value.w >= 140, "a very long label leaves the words some room", "split", both.labelW, both.value.w);
 }
 
 void checkPages(Screen s, const char* o, int& controls) {
@@ -466,6 +482,7 @@ void checkValueText() {
 }
 
 int main() {
+  checkSplit();
   checkValueText();
   checkRowStyle();
   checkChoiceRows();

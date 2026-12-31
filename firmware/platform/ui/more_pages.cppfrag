@@ -1598,8 +1598,13 @@ static void wsDrawRowBodyKit(const wsm::Screen& s, wsm::RowKind kind, const char
   if (kind == wsm::RowKind::Toggle && v.enabled && wkit::repeatsSwitchWord(value)) value = "";  // the Switch says On or Off itself
   const bool infoOnly = kind == wsm::RowKind::Info && !value[0];
   int16_t labelW = label.w;
-  if (value[0] && kind != wsm::RowKind::Stepper && valueSlot.x - 8 - label.x < labelW)
-    labelW = valueSlot.x - 8 - label.x;
+  if (value[0] && kind != wsm::RowKind::Stepper) {
+    setFont(tft, FONT_BODY);
+    const wsm::RowSplit split = wsm::splitRow(label, valueSlot, tft.textWidth(labelText));
+    labelW = split.labelW;
+    valueSlot = split.value;
+    if (kind == wsm::RowKind::Action2 && valueSlot.w < 72) value = "";  // turned upright: the two buttons say it themselves
+  }
   uiDrawFit(labelText, label.x, mid, labelW, infoOnly ? FONT_SMALL : FONT_BODY, ML_DATUM,
             (v.enabled && !infoOnly) ? OS12V_TEXT : OS12V_MUTED, bg);
   const uint16_t valueColor = v.enabled ? v.valueColor : OS12V_MUTED;
