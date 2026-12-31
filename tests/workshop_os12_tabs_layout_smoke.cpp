@@ -372,6 +372,18 @@ void checkStop(Screen s, const char* o) {
 }
 
 
+// 31 Dec 2026: the calm screen comes on after ten minutes in which nobody touched the display and nothing was going on.
+void checkCalmDue() {
+  uint32_t since = 1000;
+  check(!calmDue(1000, since, true) && !calmDue(1000 + kCalmAfterMs - 1, since, true) && since == 1000, "not before ten minutes", "calm");
+  check(calmDue(1000 + kCalmAfterMs, since, true), "after ten quiet minutes", "calm");
+  check(!calmDue(1000 + kCalmAfterMs, since, false) && since == 1000 + kCalmAfterMs, "never while something is going on", "calm");
+  check(!calmDue(since + kCalmAfterMs - 1, since, true) && calmDue(since + kCalmAfterMs, since, true), "and ten minutes from its end", "calm");
+  since = 0xFFFFFF00UL;
+  check(!calmDue(0x100, since, true) && calmDue((uint32_t)(0xFFFFFF00UL + kCalmAfterMs), since, true), "over the clock's wrap", "calm");
+  check(kCalmAfterMs == 600000UL, "ten minutes", "calm");
+}
+
 // The calm idle screen: every pixel wakes, and only wakes.
 void checkCalm(Screen s, const char* o) {
   const CalmLayout c = calmLayout(s);
@@ -737,6 +749,7 @@ int main() {
   checkDoneAt();
   checkClearPlate();
   int controls[2] = {0, 0};
+  checkCalmDue();
   for (int k = 0; k < 2; ++k) {
     checkChrome(screens[k], names[k]);
     checkStop(screens[k], names[k]);

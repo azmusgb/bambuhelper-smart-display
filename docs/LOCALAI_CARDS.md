@@ -45,7 +45,9 @@
 The rest of this page started with 12.3.10, when the cards were only on the calm screen.
 
 
-Since Workshop OS 12.3.10, the calm idle screen (what the display shows while nobody is using it, printing or not)
+The calm idle screen comes on by itself when Home has been left alone for 10 minutes with nothing going on: no print, no
+print finished in the last 30 minutes, no problem, no timer. When something starts, Home comes back; a tap wakes it.
+**More > Display > Calm idle screen** turns it off. Since Workshop OS 12.3.10, it
 shows one card from Local AI under its print status line, and a different card every 8 seconds:
 
 | Card | When |

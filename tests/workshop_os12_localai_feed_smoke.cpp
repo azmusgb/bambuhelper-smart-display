@@ -107,7 +107,7 @@ static void checkNeedsAndLab() {
       ok = ok && g.n[i].tone == Tone::Bad;
     }
     CHECK(ok, "needs_utf8_cut: every field fits and is whole UTF-8");
-    CHECK(strlen(g.n[0].title) == 42 && strlen(g.n[0].detail) == 108, "needs_utf8_cut: as many whole characters as fit");
+    CHECK(strlen(g.n[0].title) == 42 && strlen(g.n[0].detail) == 160, "needs_utf8_cut: as many whole characters as fit");
     bool tail = true;
     for (size_t i = 0; i < sizeof(g.tail); ++i) tail = tail && g.tail[i] == 0xA5;
     CHECK(tail, "needs_utf8_cut: nothing written past the list");
@@ -242,6 +242,26 @@ static void checkWarnings() {
   homeTop(n, 3, true, nullptr, 0, nullptr, 3, t);
   CHECK(t.rows == 2 && !strcmp(t.row[0].title, "No camera picture") && t.others == 1, "the camera's warning in words that fit the row");
   CHECK(!strcmp(t.row[0].text, "Neither camera bridge has a picture."), "and its cause as sent");
+  // The title says there is no picture, so its words start at the cause (31 Dec 2026: the cause was cut off).
+  const char* said = "No picture from the printer camera. LAN Only Liveview is off on the printer, and the Mac bridge has no picture.";
+  setNeed(n[0], cam, Tone::Warning, "Printer camera", said, "Pi Hub");
+  CHECK(!strcmp(n[0].detail, said), "a warning's words are kept whole");
+  homeTop(n, 3, true, nullptr, 0, nullptr, 3, t);
+  CHECK(!strcmp(t.row[0].text, "LAN Only Liveview is off on the printer, and the Mac bridge has no picture."), "Home's row starts at the cause");
+  setNeed(n[2], "pi:lab:print-lab:E-021", Tone::Attention, "E-021: Judge the print", "No picture from the printer camera. Look at the print.", "Print lab");
+  CHECK(!strcmp(needWords(n[2]), "No picture from the printer camera. Look at the print."), "only the camera's warning is shortened");
+  setNeed(n[0], cam, Tone::Warning, "Printer camera", "No picture from the printer camera.", "Pi Hub");
+  CHECK(!strcmp(needWords(n[0]), "No picture from the printer camera."), "with no cause it says what it was sent");
+  char words[kDetailLen];
+  std::string longest160(159, 'a');
+  longest160 += '.';
+  setNeed(n[1], "pi:source:hms:0300-0200", Tone::Bad, "Nozzle clogged", longest160.c_str(), "Pi Hub");
+  needDetail(n, 3, n[1].id, words, sizeof(words));
+  CHECK(longest160 == words, "the sheet gets up to 160 characters");
+  needDetail(n, 3, "pi:gone", words, sizeof(words));
+  CHECK(!words[0], "nothing for a warning that went away");
+  needDetail(n, 3, "", words, sizeof(words));
+  CHECK(!words[0], "nor for a card without an id");
   homeTop(n, 3, true, nullptr, 0, nullptr, 3, t, true);
   CHECK(t.rows == 2 && !strcmp(t.row[0].title, "Nozzle clogged") && !strcmp(t.row[1].id, "pi:lab:print-lab:E-021") && t.others == 0,
         "this display has a picture: the warning is left out and not counted");

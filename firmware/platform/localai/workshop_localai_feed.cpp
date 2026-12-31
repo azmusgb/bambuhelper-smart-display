@@ -958,6 +958,12 @@ void workshopLocalAiFeedHome(const char* hiddenCardId, bool withWeather, bool pi
     portEXIT_CRITICAL(&g_mux);
 }
 
+void workshopLocalAiFeedNeedDetail(const char* id, char* out, size_t len) {
+    portENTER_CRITICAL(&g_mux);
+    lai::needDetail(g_snap.needs, g_snap.needCount, id, out, len);
+    portEXIT_CRITICAL(&g_mux);
+}
+
 std::uint32_t workshopLocalAiFeedPairSeq(bool* busy) {
     portENTER_CRITICAL(&g_mux);
     const std::uint32_t seq = g_extras.pairSeq;

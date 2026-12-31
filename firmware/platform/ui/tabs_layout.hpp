@@ -810,6 +810,14 @@ inline CalmLayout calmLayout(Screen s, bool withAi = false) {
   return c;
 }
 
+// 31 Dec 2026: whether the calm screen should come on. `quiet` is a Home with nothing going on; anything going on starts the
+// wait again, as a touch or a page change does (`since`).
+static const uint32_t kCalmAfterMs = 600000UL;
+inline bool calmDue(uint32_t now, uint32_t& since, bool quiet) {
+  if (!quiet) since = now;
+  return quiet && (uint32_t)(now - since) >= kCalmAfterMs;
+}
+
 // The calm screen's only target is the whole screen, and a tap on it only
 // wakes the display: it never reaches the tab bar or a Home control.
 inline Hit calmHitTest(Screen s, int x, int y) {

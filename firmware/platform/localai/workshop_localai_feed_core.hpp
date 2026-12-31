@@ -22,6 +22,7 @@ static const uint32_t kFreshMs = 600000UL;          // cards older than this are
 static const uint32_t kRotateMs = 8000UL;           // one card at a time, 8 s each
 static const size_t kTitleLen = 44;                 // a warning's title from Pi Hub, up to 40 characters; other titles up to 24
 static const size_t kTextLen = 112;                 // and lines to 90
+static const size_t kDetailLen = 164;               // a warning's words from Pi Hub, up to 160: its sheet says all of them
 
 enum class Tone : uint8_t { Info = 0, Ok, Attention, Warning, Busy, Bad };  // Bad: 26 Oct 2026, Pi Hub's needs
 
@@ -44,7 +45,7 @@ static const uint8_t kMaxNeeds = 6;
 struct Need {
   char id[32];      // stable while the item means the same thing ("printer:plate", "localai:<card id>")
   char title[kTitleLen];
-  char detail[kTextLen];
+  char detail[kDetailLen];
   char source[12];  // "pi", "localai", "printer"
   Tone tone;
 };
@@ -283,6 +284,22 @@ inline uint8_t homeSummaryTop(const Need* needs, uint8_t n, bool needsPresent, c
   return (uint8_t)((out[0] >= 0) + (out[1] >= 0));
 }
 
+// 31 Dec 2026: a warning's words. The camera's title says there is no picture, so its words start at the cause: Home's row
+// had room for one of the two and showed the first.
+inline const char* needWords(const Need& n) {
+  static const char kNoPicture[] = "No picture from the printer camera. ";
+  const size_t len = sizeof(kNoPicture) - 1;
+  return isCameraNeed(n.id) && !strncmp(n.detail, kNoPicture, len) && n.detail[len] ? n.detail + len : n.detail;
+}
+
+// The words of the warning with this id, for its sheet (a card holds the first kTextLen of them); empty when it is gone.
+inline void needDetail(const Need* needs, uint8_t nn, const char* id, char* out, size_t len) {
+  if (!out || !len) return;
+  out[0] = 0;
+  for (uint8_t i = 0; needs && id && id[0] && i < nn; ++i)
+    if (!strcmp(needs[i].id, id)) { copyUtf8(out, len, needWords(needs[i])); return; }
+}
+
 // 31 Oct 2026: idle Home's two rows as the UI draws them, chosen where the feed keeps its cards and needs, so the UI
 // never copies the whole feed (about 3 KB) onto the 8 KB loop task: homeSummaryTop's rows, a need turned into a
 // "needs" row card, and card[k] the Local AI tab's row for row k (-1 when it has none: Pi Hub's "localai:<card id>"
@@ -307,7 +324,7 @@ inline void homeTop(const Need* needs, uint8_t nn, bool needsPresent, const Card
     const Need& n = needs[idx[k]];
     copyUtf8(c.kind, sizeof(c.kind), "needs");
     copyUtf8(c.title, sizeof(c.title), isCameraNeed(n.id) ? "No camera picture" : n.title);
-    copyUtf8(c.text, sizeof(c.text), n.detail);
+    copyUtf8(c.text, sizeof(c.text), needWords(n));
     copyUtf8(c.id, sizeof(c.id), n.id);
     c.tone = n.tone;
     c.percent = 255;
