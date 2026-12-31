@@ -7,7 +7,8 @@ the whole re-test with scripted answers and checks that:
 * it asks exactly the 12.3.5 failures again: controlsComfortable on the nine
   failed views, home's hierarchyClear, touchResponsiveness, and the four
   audio, microphone and recorder questions; nothing else;
-* the media steps open media-lab (Sound & Alerts on its media rows);
+* the media steps open media (the Speaker test) and media-lab (the Microphone
+  and Recorder rows, before the microphone samples start);
 * the objective checks pass on a healthy fake and fail when the fake drops
   audio (short clip, long wall time) or power-cycles the codec at idle;
 * it refuses to run against the wrong source SHA.
@@ -53,6 +54,7 @@ PPM = b"P6\n480 320\n255\n" + bytes(480 * 320 * 3)
 class Fake(http.server.BaseHTTPRequestHandler):
     state: dict = {}
     shown: list[str] = []
+    mic_pages: list[str] = []
 
     def log_message(self, *a):
         pass
@@ -110,7 +112,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if self.path == "/hub/show":
             page = form.get("page", [""])[0]
             self.shown.append(page)
-            ok = page in {v["id"] for v in CATALOG} or page == "media-lab"
+            ok = page in {v["id"] for v in CATALOG} or page in ("media", "media-lab")
             if page == "media-video":
                 s["session"], s["until"] = "PlayingVideo", time.monotonic() + 3600
             return self._json({"status": "ok"} if ok else {"status": "error"}, 200 if ok else 400)
@@ -119,6 +121,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
             return self._media(202)
         if self.path == "/os12/media/microphone-sample":
             s["samples"] += 1
+            self.mic_pages.append(self.shown[-1] if self.shown else "")
             s["peak"] = 100 if s["samples"] == 1 else 4000
             s["level"] = 23 if s["samples"] == 1 else 70
             return self._media(200)
@@ -197,8 +200,9 @@ def main() -> int:
         assert 'f"Are visible controls on {label} comfortably finger-sized and clearly enabled/disabled?"' in ui_source
         assert retest.UI_COMFORT.format(label="X") == \
             "Are visible controls on X comfortably finger-sized and clearly enabled/disabled?"
-        # Media steps open Sound & Alerts on its media rows.
-        assert Fake.shown.count("media-lab") == 2, Fake.shown
+        # Media steps open the rows they test; the live level is only drawn once media-lab is up.
+        assert Fake.shown[-2:] == ["media", "media-lab"], Fake.shown
+        assert Fake.mic_pages and set(Fake.mic_pages) == {"media-lab"}, Fake.mic_pages
         assert ev["recorderDiagnostics"]["recordingComplete"] is True
         assert ev["recorderDiagnostics"]["recordingNoDrops"] is True
         assert ev["idleWithoutPowerCycle"] is True and ev["microphonePeakIncreased"] is True
@@ -225,7 +229,7 @@ def main() -> int:
         assert not [p for p in prompts if p.endswith("[y/n/u]: ")]
     finally:
         server.shutdown()
-    print("PASS: the 12.3.6 re-test asks exactly the 12.3.5 failures again, opens media-lab, and fails on "
+    print("PASS: the 12.3.6 re-test asks exactly the 12.3.5 failures again, opens the media rows, and fails on "
           "dropped audio, codec power cycling or any 'no'")
     return 0
 

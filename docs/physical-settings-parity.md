@@ -11,7 +11,16 @@ Every writable browser setting applicable to WS350 is classified as exactly one 
 - **PHYSICAL** — directly editable on the WS350 normal physical settings surfaces.
 - **PHYSICAL-EXPERT** — editable on a deeper physical expert surface or explicitly planned there.
 - **PORTAL-INPUT** — intentionally remains in the local portal because it requires free text, secrets, URLs, or keyboard-quality entry.
+- **PORTAL-LEGACY** — only the older gauge, finish and clock screens read it. The current WS350 screens do not, so the touchscreen no longer lists it; it is still set in the portal.
 - **BOARD-N/A** — not applicable to WS350 hardware/build shape.
+
+## Since 31 December 2026: the touchscreen lists only what it uses
+
+Display holds Brightness, Night mode, Time & locale, Calm idle screen and Rotation. The settings below changed nothing on
+the current Home, Printer, Local AI and More screens, so they are **PORTAL-LEGACY** and left the touchscreen: standby
+brightness, after-print and finish timing, Door Ack, Keep Print Screen, finish timestamp, ETA / Remaining / Both, animated
+progress, small labels, fan and status readout, the clock faces and their sizes and colors, theme palettes, everything about
+gauges, AMS and split layouts, Clock Info and AMS Tray Types. The v11.22 lists below are the record of that release.
 
 ## Accepted v11.22 parity state
 

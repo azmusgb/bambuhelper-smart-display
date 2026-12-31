@@ -152,9 +152,42 @@ void scan() {
   }
 }
 
+// 31 Dec 2026: a list moves with the finger. A drag is never also a tap, and a tap is never a drag.
+void drag() {
+  int row = -1;
+  DragScroll d;
+  check(!d.move(100, 100, row) && !d.dragging(), "no press: no drag");
+  d.down(100, 200, false, 52, 0, 9);
+  check(!d.move(100, 60, row) && !d.dragging(), "not on a list (Stop, a sheet, the tab bar): never a drag");
+
+  for (int dy = -kDragStartPx + 1; dy < kDragStartPx; ++dy) {
+    d.down(100, 200, true, 52, 4, 9);
+    check(!d.move(100, 200 + dy, row) && !d.dragging(), "a finger that wobbles still taps", dy);
+  }
+  d.down(100, 200, true, 52, 4, 9);
+  check(!d.move(140, 200 - kDragStartPx, row) && !d.dragging(), "mostly sideways: not a drag");
+
+  d.down(100, 200, true, 52, 4, 9);
+  check(d.move(104, 200 - kDragStartPx, row) && row == 5 && d.dragging(), "up by half a row: the next row", row);
+  check(!d.move(104, 200 - 52, row) && d.dragging(), "the same row again draws nothing");
+  check(d.move(104, 200 - 104, row) && row == 6, "one row per row's height", row);
+  check(d.move(104, 200, row) && row == 4 && d.dragging(), "back where it began: still a drag, so the release taps nothing", row);
+  check(d.move(104, 200 + 104, row) && row == 2, "down goes back", row);
+  check(d.move(104, 200 + 100 * 52, row) && row == 0, "stops at the first row", row);
+  check(d.move(104, 200 - 100 * 52, row) && row == 9, "and at the last", row);
+  d.end();
+  check(!d.dragging() && !d.move(104, 0, row), "over with the press");
+
+  d.down(100, 200, true, 52, 0, 0);
+  check(!d.move(100, 60, row) && !d.dragging(), "a list that fits doesn't drag");
+  d.down(100, 200, true, 52, 0, 3);
+  check(!d.move(100, 260, row) && d.dragging(), "pulled past the top: nothing moves, and nothing is tapped");
+}
+
 }  // namespace
 
 int main() {
+  drag();
   boxes();
   tracker();
   promptArm();

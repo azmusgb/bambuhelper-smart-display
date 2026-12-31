@@ -186,13 +186,14 @@ def validate(repo: Path) -> None:
     need(block(feed, "void runFeed(std::uint32_t generation)"), "g_snap.needsTotal = r.needsTotal;", "needsCount reaches the snapshot")
     top = block(hub, "static __attribute__((noinline)) uint8_t wtHomeTop(const WorkshopLocalAiFeedHome& h, WtHomeRow out[2], uint8_t& others)")
     # Final review fix 7 (31 Oct 2026): the feed picks Home's rows under its lock; no UI code copies the whole snapshot.
-    home_fn = block(feed, "void workshopLocalAiFeedHome(const char* hiddenCardId, bool withWeather, WorkshopLocalAiFeedHome* out)")
+    home_fn = block(feed, "void workshopLocalAiFeedHome(const char* hiddenCardId, bool withWeather, bool pictureHere, WorkshopLocalAiFeedHome* out)")
     need(home_fn, "lai::homeTop(g_snap.needs, nn, out->fresh && g_snap.needsFromPi, g_snap.cards, out->count, hiddenCardId, g_snap.needsTotal,",
          "idle Home's two rows: Pi Hub's list whenever the feed carried it (even empty), else cards, less the judge card Later hid; "
          "\"+N more\" counts Pi Hub's whole list")
     need(home_fn, "portENTER_CRITICAL(&g_mux);", "Home's rows are picked under the feed's lock")
     need(block(hub, "static __attribute__((noinline)) uint8_t wtHomeRows(WtHomeRow rows[2], uint8_t& others, char* weather, size_t weatherLen)"),
-         "workshopLocalAiFeedHome(wtJudgeHidden(), weather != nullptr, &h);", "one small read per Home frame or touch, in a leaf")
+         "wtFeedHome(weather != nullptr, &h);", "one small read per Home frame or touch, in a leaf")
+    validate_warnings(hub, home_fn)
     forbid(hub, "workshopLocalAiFeedSnapshot()", "no screen copies the whole feed snapshot (8 KB loop stack)")
     forbid(web, "workshopLocalAiFeedSnapshot()", "no portal handler copies the whole feed snapshot")
     forbid(block(hub, "static void wtDrawHomeIdle(const WtPrint& w)"), "workshopLocalAiFeedSnapshot()", "no snapshot held while idle Home draws its rows")
@@ -249,6 +250,26 @@ def validate(repo: Path) -> None:
                          (repo / "web/app.js").read_text(encoding="utf-8"))
     print("PASS: OS12 Local AI cards (smoke test, service, routes without secrets, pinned TLS with backoff, calm card, Judge it,"
           " pairing with Pi Hub or Local AI)")
+
+
+def validate_warnings(hub: str, home_fn: str) -> None:
+    """31 Dec 2026: a warning opens its own sheet; one this display has just disproved isn't shown (rules: the feed smoke test)."""
+    need(home_fn, "out->top, pictureHere);", "a missing camera picture is left out while this display has one")
+    if hub.count("workshopLocalAiFeedHome(") != 1:
+        raise ValidationError("every reader of the needs goes through wtFeedHome, so all of them leave the same items out")
+    need(hub, "workshopLocalAiFeedHome(wtJudgeHidden(), withWeather, workshop::localai::pictureFresh(millis(), g_wsPictureAt), h);",
+         "Later's card and the camera's own picture")
+    need(block(hub, "static void wsMoreService() {"), "if (frames) g_wsPictureAt = millis() | 1U;", "a picture is a frame this display drew")
+    need(block(hub, "static workshop::localai::Card wtAiCard(uint8_t i) {"), "wtNeedsCard(c);", "the Needs you card says the same as Home")
+    touch = block(hub, "static bool wtWarnTouch(const wsm::Screen& s, int16_t x, int16_t y) {")
+    for sends in ("workshopLocalAiFeedClearPrinter", "sendCommand", "publish"):
+        forbid(touch, sends, "the sheet sends nothing")
+    for name, body in (("Home", block(hub, "static bool wtHomeTouch(int16_t x, int16_t y) {")),
+                       ("the third tab", block(hub, "static bool wtWorkshopTouch(int16_t x, int16_t y) {"))):
+        need(body, "if (g_wtWarn.shown) return wtWarnTouch(s, x, y);", f"the sheet owns {name}'s touches")
+    if hub.count("  wtDrawWarn(s);") != 4:
+        raise ValidationError("the sheet is drawn on the three Homes and the third tab")
+    need(block(hub, "static void wtClearLeft() {"), "g_wtWarn.shown = false;", "any navigation closes the sheet")
 
 
 def validate_clear_plate(hub: str, feed: str) -> None:

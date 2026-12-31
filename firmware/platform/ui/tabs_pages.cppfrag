@@ -292,7 +292,7 @@ static void wtDrawHeader(const wsm::Screen& s, const char* title, const char* ch
       tft.fillRoundRect(r.x + 3, r.y + 5, r.w - 6, r.h - 10, 9, live ? OS12V_SURFACE2 : OS12V_SURFACE);
       tft.drawRoundRect(r.x + 3, r.y + 5, r.w - 6, r.h - 10, 9, live ? OS12V_LINE : OS12V_SURFACE);
       const int16_t cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-      const uint16_t c = live ? OS12V_ACCENT : OS12V_LINE;
+      const uint16_t c = live ? OS12V_ACCENT : UI_COLOR_FIELD_LINE;
       if (i == 0) tft.fillTriangle(cx - 7, cy + 4, cx + 7, cy + 4, cx, cy - 5, c);
       else tft.fillTriangle(cx - 7, cy - 4, cx + 7, cy - 4, cx, cy + 5, c);
     }
@@ -381,23 +381,32 @@ static void wtDrawBigPercent(const wsm::Rect& r, uint8_t pct, uint16_t color, ui
   uiDrawFit("%", (int16_t)(r.x + dw + 3), (int16_t)(y + 40), (int16_t)(r.w - dw - 3), FONT_LARGE, BL_DATUM, color, bg);
 }
 
+// The adapter loads the kit's Archivo faces into the panel's one current font. setFont() remembers which of its own
+// faces that is, so when the adapter lets go it says nothing is loaded and the next setFont() loads its own.
+static void wtKitFontsReleased() { setFont(tft, FONT_NONE); }
+
 // 12.3.9: what a card shows while a print runs, on Home and Printer > Status
-// (wtl::printCardLayout): big percentage, time left and the done-at time
-// beside it, the progress bar, and the detail line drawn by the caller.
-static void wtDrawRunningPrint(const wtl::PrintCardLayout& L, const WtPrint& w) {
+// (wtl::printCardLayout): big percentage, time left and one more line beside
+// it, the progress bar, and the detail line drawn by the caller.
+// `second` is the line under the time left: Home's done-at time, Printer's layer.
+static __attribute__((noinline)) void wtDrawRunningPrint(const wtl::PrintCardLayout& L, const WtPrint& w, const char* second) {
   const BambuState& st = *w.s;
   const uint16_t tone = w.paused ? OS12V_AMBER : OS12V_TEXT;
   wtDrawBigPercent(L.percent, st.progress, tone, OS12V_SURFACE2);
-  char dur[16], left[24], done[24], line[32];
+  char dur[16], left[24];
   wtDurationText(dur, sizeof(dur), st.remainingMinutes);
   if (w.paused) strlcpy(left, "Paused", sizeof(left));
   else if (dur[0]) snprintf(left, sizeof(left), "%s left", dur);
   else left[0] = 0;
-  wtText(left, L.left.x, L.left.y, L.left.w, wsFitFont(left, L.left.w, FONT_LARGE, FONT_BODY), TL_DATUM, tone);
-  if (wtDoneAtText(w, done, sizeof(done))) {
-    snprintf(line, sizeof(line), "Done %s", done);
-    wtText(line, L.doneAt.x, L.doneAt.y, L.doneAt.w, FONT_BODY, TL_DATUM, OS12V_TEXT);
+  if (left[0]) {
+    // 31 Dec 2026: the kit's 26 px face: the time left is what people walk up to read.
+    UiLgfxCanvas<lgfx::LovyanGFX> canvas(tft, kWorkshopArchivoFonts, wtKitFontsReleased);
+    const ::ui::Rect slot{L.left.x, L.left.y, L.left.w, L.left.h};
+    const UiFont face = canvas.textWidth(left, UiFont::Fs6) <= slot.w ? UiFont::Fs6 : UiFont::Fs4;
+    ::ui::drawText(canvas, slot.x, ::ui::baselineIn(slot, face), left, face, tone, OS12V_SURFACE2);
+    canvas.release();
   }
+  wtText(second, L.doneAt.x, L.doneAt.y, L.doneAt.w, FONT_BODY, TL_DATUM, OS12V_TEXT);
   wtDrawProgress(L.bar.x, L.bar.y, L.bar.w, st.progress, w.paused ? OS12V_AMBER : OS12V_ACCENT);
 }
 
@@ -422,7 +431,8 @@ static void wtDrawTemps(const wsm::Screen& s, const wsm::Rect& area, const WtPri
     for (uint8_t i = 0; i < 3; ++i) {
       const wsm::Rect c = wtl::tempCellRect(s, area, i);
       if (i) tft.drawFastVLine(c.x, surface.y + 6, surface.h - 12, OS12V_LINE);
-      const int16_t mid = c.y + c.h / 2;
+      const wsm::Rect name = wtl::tempNameRect(c), value = wtl::tempValueRect(c);
+      const int16_t mid = (int16_t)(name.y + name.h / 2);
       const bool heating = live && (want[i] > 1.0f && (want[i] - now[i]) >= 2.0f);
       uint16_t diodeCol = OS12V_MUTED;
       if (i == 0) {
@@ -437,8 +447,9 @@ static void wtDrawTemps(const wsm::Screen& s, const wsm::Rect& area, const WtPri
       tft.fillCircle(dx, mid, 3, diodeCol);
       tft.fillCircle(dx - 1, mid - 1, 1, UI_COLOR_TEXT);
       const uint16_t valCol = heating ? OS12V_AMBER : (live ? OS12V_TEXT : OS12V_MUTED);
-      uiDrawFit(labels[i], c.x + 22, mid, 52, FONT_SMALL, ML_DATUM, OS12V_MUTED, OS12V_SURFACE);
-      uiDrawFit(values[i], c.right() - 8, mid, c.w - 76, FONT_BODY, MR_DATUM, valCol, OS12V_SURFACE);
+      uiDrawFit(labels[i], name.x, mid, name.w, FONT_SMALL, ML_DATUM, OS12V_MUTED, OS12V_SURFACE);
+      uiDrawFit(values[i], value.x, (int16_t)(value.y + value.h / 2), value.w, wsFitFont(values[i], value.w, FONT_LARGE, FONT_BODY),
+                ML_DATUM, valCol, OS12V_SURFACE);
     }
     return;
   }
@@ -479,8 +490,10 @@ static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPri
     const wtl::PrintCardLayout L = wtl::printCardLayout(s, r, true);
     const char* job = jobDisplayName(st);
     uiDrawFit(job && job[0] ? job : "Print in progress", L.names.x, L.names.y, L.names.w, FONT_BODY, TL_DATUM, OS12V_TEXT, bg);
-    wtDrawRunningPrint(L, w);
-    char line[64];
+    char done[24], line[64];
+    line[0] = 0;
+    if (wtDoneAtText(w, done, sizeof(done))) snprintf(line, sizeof(line), "Done %s", done);
+    wtDrawRunningPrint(L, w, line);
     if (st.totalLayers) snprintf(line, sizeof(line), "%s · Layer %u of %u", wtPrinterName(w), (unsigned)st.layerNum, (unsigned)st.totalLayers);
     else strlcpy(line, wtPrinterName(w), sizeof(line));
     uint16_t lineColor = OS12V_MUTED;
@@ -552,13 +565,27 @@ static uint8_t wtAiCount() {
   return workshop::localai::fresh(millis(), ai.lastSuccessAtMs) ? ai.count : 0;
 }
 
+// The feed's choice of what needs you, less what this display knows better: the judge card Later hid, and a missing camera
+// picture while this display has one. A leaf's worth of stack (about 480 bytes) for each caller.
+static __attribute__((noinline)) void wtFeedHome(bool withWeather, WorkshopLocalAiFeedHome* h) {
+  workshopLocalAiFeedHome(wtJudgeHidden(), withWeather, workshop::localai::pictureFresh(millis(), g_wsPictureAt), h);
+}
+static __attribute__((noinline)) void wtNeedsCard(workshop::localai::Card& c) {
+  WorkshopLocalAiFeedHome h;
+  wtFeedHome(false, &h);
+  workshop::localai::needsCard(c, h.top);
+}
+
 // Card `i` when there are fresh cards; otherwise one card saying why there are none.
 static workshop::localai::Card wtAiCard(uint8_t i) {
   using workshop::localai::Tone;
   const WorkshopLocalAiFeedStatus ai = workshopLocalAiFeedStatus();
   workshop::localai::Card c{};
   if (workshop::localai::fresh(millis(), ai.lastSuccessAtMs) && ai.count &&
-      workshopLocalAiFeedCard(i < ai.count ? i : 0, &c)) return c;
+      workshopLocalAiFeedCard(i < ai.count ? i : 0, &c)) {
+    if (!strcmp(c.kind, "needs")) wtNeedsCard(c);
+    return c;
+  }
   c = workshop::localai::Card{};
   strlcpy(c.kind, "status", sizeof(c.kind));
   c.tone = Tone::Info;
@@ -651,6 +678,17 @@ static bool wtBannerShown() { return g_wtBannerMs && millis() - g_wtBannerAt < g
 
 static uint16_t wtToneColor(workshop::localai::Tone t);
 
+// ---- Warning sheet ----
+
+// 31 Dec 2026: a tap on a warning used to open the third tab, which said the same cut-off words. Now it opens this sheet
+// over Home or the third tab: the warning in full, and the page that does something about it when there is one here.
+struct WtWarn {
+  bool shown;
+  uint32_t atMs;
+  workshop::localai::Card c;
+};
+static WtWarn g_wtWarn{};
+
 // ---- Clear plate ----
 
 // Every Home, Printer and third-tab frame: how the request went, and a question whose plate stopped waiting.
@@ -666,9 +704,11 @@ static void wtClearService() {
     g_dirty = true;
   }
   if (wtl::clearShown(g_wtClear) && wtl::clearTick(g_wtClear, now, wtClearOffered(wtPrint()))) g_dirty = true;
+  if (g_wtWarn.shown && now - g_wtWarn.atMs >= wtl::kClearIdleMs) { g_wtWarn.shown = false; g_dirty = true; }
 }
 
-static void wtClearLeft() {  // setPage: any navigation closes the question
+static void wtClearLeft() {  // setPage: any navigation closes the question, and the warning sheet
+  if (g_wtWarn.shown) { g_wtWarn.shown = false; g_dirty = true; }
   if (!wtl::clearShown(g_wtClear)) return;
   wtl::clearLeave(g_wtClear);
   g_dirty = true;
@@ -699,6 +739,70 @@ static __attribute__((noinline)) void wtDrawClear(const wsm::Screen& s) {
 }
 
 static void wtTab(uint8_t tab);
+
+static void wtOpenPrinter();
+
+static void wtWarnOpen(const workshop::localai::Card& c) {
+  g_wtWarn.c = c;
+  g_wtWarn.atMs = millis();
+  g_wtWarn.shown = true;
+  g_dirty = true;
+}
+
+// The first warning, for the third tab's "Needs you" card. False when there is none any more.
+static __attribute__((noinline)) bool wtWarnOpenFirst() {
+  WorkshopLocalAiFeedHome h;
+  wtFeedHome(false, &h);
+  if (!h.top.fromNeeds || !h.top.rows) return false;
+  wtWarnOpen(h.top.row[0]);
+  return true;
+}
+
+static __attribute__((noinline)) void wtDrawWarn(const wsm::Screen& s) {
+  if (!g_wtWarn.shown || wtl::clearShown(g_wtClear)) return;
+  const workshop::localai::Card& c = g_wtWarn.c;
+  const workshop::localai::NeedGo go = workshop::localai::needGo(c.id);
+  const wsm::Rect card = wsm::dialogCard(s);
+  hubV1125Card(wsHub(card), wtAiToneColor(c.tone), true);
+  const int16_t x = (int16_t)(card.x + 16), w = (int16_t)(card.w - 32);
+  uiDrawFit(c.title, x, (int16_t)(card.y + 14), w, FONT_BODY, TL_DATUM, OS12V_TEXT, OS12V_SURFACE2);
+  wsDrawWrapped(c.text[0] ? c.text : "Pi Hub didn't say more.", x, (int16_t)(card.y + wtl::kPromptTextY), w, wtl::kPromptLineH,
+                wtl::kPromptLines, FONT_BODY, OS12V_MUTED, OS12V_SURFACE2);
+  if (go == workshop::localai::NeedGo::None) {
+    hubV1125Action(wsHub(wtl::promptCloseRect(s)), "Close", OS12V_ACCENT, true, false);
+    return;
+  }
+  hubV1125Action(wsHub(wtl::promptCancelRect(s)), "Close", OS12V_ACCENT, true, false);
+  hubV1125Action(wsHub(wtl::promptAllowRect(s)), go == workshop::localai::NeedGo::Camera ? "Open camera" : "Open printer",
+                 OS12V_ACCENT, true, false);
+}
+
+// The sheet owns the screen but the tab bar; it sends nothing.
+static bool wtWarnTouch(const wsm::Screen& s, int16_t x, int16_t y) {
+  for (uint8_t i = 0; i < wsm::kTabCount; ++i)
+    if (wsm::tabTouchRect(s, i).contains(x, y)) { wtTab(i); return true; }
+  const workshop::localai::NeedGo go = workshop::localai::needGo(g_wtWarn.c.id);
+  const wtl::PromptHit hit = wtl::promptHit(s, go != workshop::localai::NeedGo::None, x, y);
+  if (hit == wtl::PromptHit::None) return true;
+  const uint8_t from = getScreenState() == SCREEN_HUB_WORKSHOP ? 2 : 0;
+  g_wtWarn.shown = false;
+  g_dirty = true;
+  wsClick();
+  if (hit != wtl::PromptHit::Confirm) return true;
+  if (go == workshop::localai::NeedGo::Camera) wsOpenCamera(from);
+  else wtOpenPrinter();
+  return true;
+}
+
+static bool wtWarnPressRect(const wsm::Screen& s, int16_t x, int16_t y, wsm::Rect& out) {
+  for (uint8_t i = 0; i < wsm::kTabCount; ++i)
+    if (wsm::tabTouchRect(s, i).contains(x, y)) { out = wsm::tabRect(s, i); return true; }
+  const bool two = workshop::localai::needGo(g_wtWarn.c.id) != workshop::localai::NeedGo::None;
+  const wtl::PromptHit hit = wtl::promptHit(s, two, x, y);
+  if (hit == wtl::PromptHit::None) return false;
+  out = !two ? wtl::promptCloseRect(s) : hit == wtl::PromptHit::Confirm ? wtl::promptAllowRect(s) : wtl::promptCancelRect(s);
+  return true;
+}
 
 // The one place that sends Clear plate, on a tap on the question's own button.
 static bool wtClearTouch(const wsm::Screen& s, int16_t x, int16_t y) {
@@ -1063,7 +1167,7 @@ static __attribute__((noinline)) uint8_t wtHomeTop(const WorkshopLocalAiFeedHome
 // judge card here for 2 h (it stays on the other screens).
 static __attribute__((noinline)) uint8_t wtHomeRows(WtHomeRow rows[2], uint8_t& others, char* weather, size_t weatherLen) {
   WorkshopLocalAiFeedHome h;
-  workshopLocalAiFeedHome(wtJudgeHidden(), weather != nullptr, &h);
+  wtFeedHome(weather != nullptr, &h);
   if (weather && weatherLen) strlcpy(weather, h.weather, weatherLen);
   return wtHomeTop(h, rows, others);
 }
@@ -1337,9 +1441,6 @@ static void wtDrawHomePrinter(const wsm::Screen& s, const wsm::Rect& r, const Wt
   }
 }
 
-// The adapter loads the kit's Archivo faces into the panel's one current font. setFont() remembers which of its own
-// faces that is, so when the adapter lets go it says nothing is loaded and the next setFont() loads its own.
-static void wtKitFontsReleased() { setFont(tft, FONT_NONE); }
 
 // The kit's clock for its ages ("since 10:32"): the epoch and this display's offset from UTC (0 epoch until the
 // clock is set over Wi-Fi, when the ages say Unknown). The offset is the local time of `now` less its UTC time.
@@ -1436,6 +1537,7 @@ static __attribute__((noinline)) void wtDrawHomeIdleKit(const WtPrint& w) {
   canvas.release();  // the older draws below select their own fonts
   uiBottomNav(0, nullptr);
   wtDrawClear(s);
+  wtDrawWarn(s);
   wtDrawBanner(s);  // 12.6
   hubMarkFrameDirty();
   g_dirty = false;
@@ -1467,6 +1569,7 @@ static void wtDrawHomeIdle(const WtPrint& w) {
   }
   uiBottomNav(0, nullptr);
   wtDrawClear(s);
+  wtDrawWarn(s);
   wtDrawBanner(s);  // 12.6
   hubMarkFrameDirty();
   g_dirty = false;
@@ -1514,6 +1617,7 @@ static void wtDrawHome(bool full) {
   }
   uiBottomNav(0, nullptr);
   wtDrawClear(s);
+  wtDrawWarn(s);
   wtDrawBanner(s);  // 12.6
   hubMarkFrameDirty();
   g_dirty = false;
@@ -1561,7 +1665,7 @@ static uint8_t wtAmsRows(const WtPrint& w, WtTray* out, uint8_t max) {
         r.remain = tr.remain;
         r.grams = tr.remain >= 0 ? (int16_t)((int32_t)tr.remain * 10) : (int16_t)-1;
         r.totalGrams = 1000;
-        // 12.9.1: the printer's own estimate, or "amount unknown". Never grams from an assumed 1000 g spool.
+        // 12.9.1: the printer's own estimate, or the type alone. Never grams from an assumed 1000 g spool.
         wtl::trayAmountText(r.value, sizeof(r.value), tr.type, tr.present, tr.remain);
       }
     }
@@ -1578,6 +1682,21 @@ static uint8_t wtAmsRows(const WtPrint& w, WtTray* out, uint8_t max) {
     r.totalGrams = 1000;
   }
   return n;
+}
+
+// How many rows Printer > AMS has, for touch: a leaf, so the trays never share the 8 KB loop task's stack with a page.
+static __attribute__((noinline)) uint8_t wtAmsCount(const WtPrint& w) {
+  WtTray trays[wtl::kMaxAmsRows];
+  return wtAmsRows(w, trays, wtl::kMaxAmsRows);
+}
+
+// The filament in use, for Printer > Status; false when the printer doesn't say.
+static __attribute__((noinline)) bool wtTrayInUse(const WtPrint& w, WtTray& out) {
+  WtTray trays[wtl::kMaxAmsRows];
+  const uint8_t n = wtAmsRows(w, trays, wtl::kMaxAmsRows);
+  for (uint8_t i = 0; i < n; ++i)
+    if (trays[i].inUse && trays[i].present) { out = trays[i]; return true; }
+  return false;
 }
 
 // AMS trays are read-only, so they are drawn flat (12.3.6): the tray in use
@@ -1656,8 +1775,10 @@ static void wtDrawTray(const wsm::Screen& s, const wsm::Rect& row, const WtTray&
     valueRight = (int16_t)(badgeX - 8);
   }
 
-  // Horizon 1.1: Precision Spool Fuel Gauge Meter on landscape 480x320 display
-  if (t.present && s.landscape()) {
+  // Horizon 1.1: Precision Spool Fuel Gauge Meter on landscape 480x320 display. 31 Dec 2026: only with an amount to show;
+  // an empty bar beside every spool without a Bambu tag looked like an empty spool.
+  const int8_t pct = t.remain >= 0 ? t.remain : (t.grams >= 0 && t.totalGrams > 0 ? (int8_t)((t.grams * 100) / t.totalGrams) : (int8_t)-1);
+  if (t.present && s.landscape() && pct >= 0) {
     const int16_t barW = 80;
     const int16_t barH = 8;
     const int16_t barX = labelX + labelW + 8;
@@ -1666,30 +1787,17 @@ static void wtDrawTray(const wsm::Screen& s, const wsm::Rect& row, const WtTray&
     tft.fillRoundRect(barX, barY, barW, barH, 4, OS12V_SURFACE);
     tft.drawRoundRect(barX, barY, barW, barH, 4, OS12V_LINE);
 
-    const int8_t pct = t.remain >= 0 ? t.remain : (t.grams >= 0 && t.totalGrams > 0 ? (int8_t)((t.grams * 100) / t.totalGrams) : (int8_t)-1);
-    if (pct >= 0) {
-      uint16_t fillCol = OS12V_ACCENT;
-      if (pct <= 10) fillCol = OS12V_RED;
-      else if (pct <= 25) fillCol = OS12V_AMBER;
-      else if (t.color != 0 && t.color != UI_COLOR_LINE) fillCol = t.color;
+    uint16_t fillCol = OS12V_ACCENT;
+    if (pct <= 10) fillCol = OS12V_RED;
+    else if (pct <= 25) fillCol = OS12V_AMBER;
+    else if (t.color != 0 && t.color != UI_COLOR_LINE) fillCol = t.color;
 
-      int16_t fillW = (int16_t)(((barW - 4) * pct) / 100);
-      if (fillW < 3 && pct > 0) fillW = 3;
-      if (fillW > barW - 4) fillW = barW - 4;
-      if (fillW > 0) {
-        tft.fillRoundRect(barX + 2, barY + 2, fillW, barH - 4, 2, fillCol);
-      }
-      // Low filament alert dot (< 10% / < 50g)
-      if (pct <= 10) {
-        tft.fillCircle(barX - 6, mid, 3, OS12V_RED);
-      }
-    } else {
-      // Standard spool / uncalibrated: draw subtle graduated gauge segments
-      tft.drawFastHLine(barX + 6, mid, barW - 12, OS12V_LINE);
-      for (int16_t tick = barX + 20; tick < barX + barW - 6; tick += 20) {
-        tft.drawFastVLine(tick, mid - 2, 4, OS12V_LINE);
-      }
-    }
+    int16_t fillW = (int16_t)(((barW - 4) * pct) / 100);
+    if (fillW < 3 && pct > 0) fillW = 3;
+    if (fillW > barW - 4) fillW = barW - 4;
+    if (fillW > 0) tft.fillRoundRect(barX + 2, barY + 2, fillW, barH - 4, 2, fillCol);
+    // Low filament alert dot (< 10% / < 50g)
+    if (pct <= 10) tft.fillCircle(barX - 6, mid, 3, OS12V_RED);
     const int16_t valueX = barX + barW + 10;
     if (valueRight > valueX) {
       uiDrawFit(t.value, valueRight, mid, valueRight - valueX, wsValueFont(t.value, valueRight - valueX), MR_DATUM,
@@ -1726,6 +1834,30 @@ static const char* wtSpeedText(uint8_t speed) {
   }
 }
 
+// The running print's last line on Printer > Status: the first error, else the filament in use and the speed.
+static __attribute__((noinline)) void wtDrawPrinterNow(const wsm::Rect& r, const WtPrint& w) {
+  if (w.alerts) {
+    char text[96];
+    wtAlertText(w, text, sizeof(text));
+    wtText(text, r.x, r.y, r.w, FONT_BODY, TL_DATUM, OS12V_RED);
+    return;
+  }
+  const char* speed = wtSpeedText(w.s->speedLevel);
+  int16_t speedW = 0;
+  if (speed[0]) {
+    setFont(tft, FONT_BODY);
+    speedW = (int16_t)(tft.textWidth(speed) + 4);
+    uiDrawFit(speed, (int16_t)r.right(), r.y, speedW, FONT_BODY, TR_DATUM, OS12V_MUTED, OS12V_SURFACE2);
+  }
+  WtTray tray;
+  if (!wtTrayInUse(w, tray)) return;
+  char line[80];
+  snprintf(line, sizeof(line), "%s · %s", tray.value, tray.label);
+  tft.fillRoundRect(r.x, (int16_t)(r.y + 2), 14, 14, 4, tray.color);
+  tft.drawRoundRect(r.x, (int16_t)(r.y + 2), 14, 14, 4, OS12V_MUTED);
+  wtText(line, (int16_t)(r.x + 22), r.y, (int16_t)(r.w - 22 - (speedW ? speedW + 12 : 0)), FONT_BODY, TL_DATUM, OS12V_TEXT);
+}
+
 static void wtDrawPrinterCard(const wsm::Screen& s, const wsm::Rect& r, const WtPrint& w) {
   wtDrawCardSurface(r, w.color);
   const int16_t x = r.x + 18, textW = r.w - 18 - 18;
@@ -1739,17 +1871,23 @@ static void wtDrawPrinterCard(const wsm::Screen& s, const wsm::Rect& r, const Wt
   const BambuState& st = *w.s;
   if (w.active && w.readings) {
     // 12.3.9: the same layout as Home. "Printing" is not repeated (the header
-    // chip says it); the job name is the detail line.
+    // chip says it). 31 Dec 2026: beside the percentage and the time left, what Home doesn't say: the layer, the
+    // filament in use and the speed. The job's name and the done-at time are on Home.
     const wtl::PrintCardLayout L = wtl::printCardLayout(s, r, false);
-    wtDrawRunningPrint(L, w);
-    const char* job = jobDisplayName(st);
-    wtText(job && job[0] ? job : "Print in progress", L.detail.x, L.detail.y, L.detail.w, FONT_BODY, TL_DATUM, OS12V_MUTED);
+    char layer[32];
+    layer[0] = 0;
+    if (st.totalLayers) snprintf(layer, sizeof(layer), "Layer %u of %u", (unsigned)st.layerNum, (unsigned)st.totalLayers);
+    wtDrawRunningPrint(L, w, layer);
+    wtDrawPrinterNow(L.detail, w);
     return;
   }
   const char* headline = "Ready";
   uint16_t color = OS12V_GREEN;
   char detail[96];
-  strlcpy(detail, "Ready for the next print.", sizeof(detail));
+  // The last print stays readable here once Home has gone back to its idle screen.
+  const char* last = jobDisplayName(st);
+  if (last && last[0]) snprintf(detail, sizeof(detail), w.failed ? "Last print failed: %s" : "Last print: %s", last);
+  else strlcpy(detail, "Ready for the next print.", sizeof(detail));
   if (!w.online) {
     headline = "Offline";
     color = OS12V_AMBER;
@@ -1758,6 +1896,10 @@ static void wtDrawPrinterCard(const wsm::Screen& s, const wsm::Rect& r, const Wt
     headline = w.failedActive && !w.alerts ? "Print failed" : "Needs attention";
     color = OS12V_RED;
     wtAlertText(w, detail, sizeof(detail));
+    if (w.alerts > 1) {
+      const size_t used = strlen(detail);
+      snprintf(detail + used, sizeof(detail) - used, " · %u more", (unsigned)(w.alerts - 1));
+    }
   } else if (!w.readings) {
     headline = wtl::printerWordText(wtl::PrinterWord::NoReadings);
     color = OS12V_MUTED;
@@ -1820,55 +1962,6 @@ static void wtDrawPrinterCard(const wsm::Screen& s, const wsm::Rect& r, const Wt
       OS12V_SURFACE2);
 }
 
-// Printer > Status bottom row: the first error, else layer and speed while
-// printing, else the last print result, else the printer's Wi-Fi.
-static const char* wtPrinterDetail(const WtPrint& w, WsRowView& v) {
-  wsView(v);
-  v.valueColor = OS12V_TEXT;
-  if (!w.configured) { strlcpy(v.value, "Not set up", sizeof(v.value)); v.valueColor = OS12V_MUTED; return "Printer"; }
-  if (!w.online) { strlcpy(v.value, "Offline", sizeof(v.value)); v.valueColor = OS12V_AMBER; return "Printer"; }
-  if (w.alerts) {
-    wtAlertText(w, v.value, sizeof(v.value));
-    v.valueColor = OS12V_RED;
-    return w.alerts > 1 ? "Printer errors" : "Printer error";
-  }
-  const BambuState& st = *w.s;
-  if (w.active) {
-    if (st.totalLayers) snprintf(v.value, sizeof(v.value), "%u of %u", (unsigned)st.layerNum, (unsigned)st.totalLayers);
-    const char* speed = wtSpeedText(st.speedLevel);
-    if (speed[0]) {
-      if (v.value[0]) strlcat(v.value, "  ·  ", sizeof(v.value));
-      strlcat(v.value, speed, sizeof(v.value));
-    }
-    if (st.speedLevel == 3) v.valueColor = OS12V_AMBER;
-    else if (st.speedLevel == 4) v.valueColor = UI_COLOR_ACCENT_TEXT;
-    else if (st.speedLevel == 1) v.valueColor = OS12V_MUTED;
-    else v.valueColor = OS12V_TEXT;
-    return "Layer";
-  }
-  const char* job = jobDisplayName(st);
-  if (w.failed && job && job[0]) {
-    strlcpy(v.value, job, sizeof(v.value));
-    v.valueColor = w.failedActive ? OS12V_RED : OS12V_MUTED;
-    return "Failed print";
-  }
-  if (w.finished && job && job[0]) {
-    strlcpy(v.value, job, sizeof(v.value));
-    v.valueColor = OS12V_GREEN;
-    return "Last print";
-  }
-  if (job && job[0]) {
-    strlcpy(v.value, job, sizeof(v.value));
-    v.valueColor = OS12V_TEXT;
-    return "Last print";
-  }
-  const int rssi = st.wifiSignal;
-  if (rssi >= 0) { strlcpy(v.value, "Not reported", sizeof(v.value)); v.valueColor = OS12V_MUTED; return "Printer Wi-Fi"; }
-  snprintf(v.value, sizeof(v.value), "%s · %d dBm", rssi >= -55 ? "Excellent" : (rssi >= -67 ? "Good" : (rssi >= -75 ? "Fair" : "Weak")), rssi);
-  v.valueColor = rssi >= -67 ? OS12V_GREEN : OS12V_AMBER;
-  return "Printer Wi-Fi";
-}
-
 // ---- Control ----
 
 struct WtControls {
@@ -1877,7 +1970,6 @@ struct WtControls {
   const char* pauseLabel;
   const char* pauseReason;
   bool resume;
-  uint8_t speedLevel;
   bool lightEnabled;
   bool lightOn;
   bool lightKnown;
@@ -1888,12 +1980,19 @@ struct WtControls {
   const char* stopReason;
 };
 
+// The runtime count of the Printer view on screen: AMS rows (at least the one that says why there are none), or 1 for
+// Control's Printer power row, which is there only with a smart plug. Drawing, touch and the outline all count here.
+static uint8_t wtPrinterCount(wtl::View id, const WtPrint& w, uint8_t trays) {
+  if (id == wtl::View::PrinterAms) return trays ? trays : 1;
+  if (id != wtl::View::PrinterControl || !w.configured) return 0;
+  return tasmotaControlPlugForSlot(wsSlot()) != 0xFF ? 1 : 0;
+}
+
 static WtControls wtControls(const WtPrint& w) {
   WtControls c;
   memset(&c, 0, sizeof(c));
   c.clear = wtClearOffered(w);
   c.resume = w.paused;
-  c.speedLevel = (w.s && w.online) ? w.s->speedLevel : 0;
   c.pauseLabel = printerFeedbackLabel(1, w.paused ? "Resume print" : "Pause print");
   const char* offline = !w.configured ? "No printer set up" : "Printer offline";
   c.pauseEnabled = w.online && w.active;
@@ -1909,26 +2008,15 @@ static WtControls wtControls(const WtPrint& w) {
   return c;
 }
 
+// The view's main action. Clear plate and Resume are what the printer waits for, so they are the filled primary; Pause is
+// a plain button: nothing is asked of anyone while a print runs well.
 static void wtDrawPrimary(const wsm::Rect& row, const WtControls& c) {
   const wsm::Rect b = wtl::primaryDrawRect(row);
   const bool enabled = c.clear || c.pauseEnabled;
-  {
-    // The kit's primary Button (the screen's one primary): Clear plate, Pause or Resume, or why it is not available.
-    UiLgfxCanvas<lgfx::LovyanGFX> canvas(tft, kWorkshopArchivoFonts, wtKitFontsReleased);
-    ::ui::Button::draw(canvas, ::ui::Rect{b.x, b.y, b.w, b.h}, c.clear ? "Clear plate" : enabled ? c.pauseLabel : c.pauseReason,
-                       ::ui::ButtonStyle::Primary, enabled);
-    canvas.release();  // the older draws below select their own fonts
-  }
-  if (!c.pauseEnabled) return;
-  const char* sp = wtSpeedText(c.speedLevel);
-  if (!sp || !sp[0]) return;
-  const int16_t cy = (int16_t)(b.y + b.h / 2);
-  setFont(tft, FONT_SMALL);
-  const int16_t spW = (int16_t)(tft.textWidth(sp) + 16);
-  const int16_t spX = (int16_t)(b.right() - 14 - spW);
-  tft.fillRoundRect(spX, (int16_t)(cy - 11), spW, 22, 7, OS12V_BG);
-  tft.drawRoundRect(spX, (int16_t)(cy - 11), spW, 22, 7, OS12V_SURFACE2);
-  uiDrawFit(sp, (int16_t)(spX + spW / 2), cy, (int16_t)(spW - 8), FONT_SMALL, MC_DATUM, OS12V_ACCENT, OS12V_BG);
+  UiLgfxCanvas<lgfx::LovyanGFX> canvas(tft, kWorkshopArchivoFonts, wtKitFontsReleased);
+  ::ui::Button::draw(canvas, ::ui::Rect{b.x, b.y, b.w, b.h}, c.clear ? "Clear plate" : enabled ? c.pauseLabel : c.pauseReason,
+                     c.clear || c.resume ? ::ui::ButtonStyle::Primary : ::ui::ButtonStyle::Plain, enabled);
+  canvas.release();  // the older draws below select their own fonts
 }
 
 // Stop: label on the left, an outlined red "Hold to stop" button on the right.
@@ -2105,7 +2193,7 @@ static void wtDrawPrinter(bool full) {
   WtTray trays[wtl::kMaxAmsRows];
   uint8_t n = 0;
   if (id == wtl::View::PrinterAms) n = wtAmsRows(w, trays, wtl::kMaxAmsRows);
-  const uint8_t count = id == wtl::View::PrinterAms ? (n ? n : 1) : 0;
+  const uint8_t count = wtPrinterCount(id, w, n);
   g_wtPrinterScroll = wtl::clampScroll(s, v, count, g_wtPrinterScroll);
   const uint8_t scroll = g_wtPrinterScroll;
   const bool scrollButtons = wtl::scrolls(s, v, count);
@@ -2121,12 +2209,6 @@ static void wtDrawPrinter(bool full) {
     switch (it.id) {
       case wtl::ItemId::PrinterCard: wtDrawPrinterCard(s, r, w); break;
       case wtl::ItemId::PrinterTemps: if (w.configured) wtDrawTemps(s, r, w, true); break;
-      case wtl::ItemId::PrinterDetail: {
-        WsRowView row;
-        const char* label = wtPrinterDetail(w, row);
-        wsDrawRowBody(s, wsm::RowKind::Info, label, row, r);
-        break;
-      }
       case wtl::ItemId::AmsTray:
         if (n) wtDrawTray(s, r, trays[i]);
         else {
@@ -2507,6 +2589,7 @@ static void wtDrawWorkshop(bool full) {
     tft.fillRect(s.w - 4, (int16_t)(top + (h - thumb) * g_wtWorkshopScroll / maxS), 2, thumb, OS12V_MUTED);
   }
   uiBottomNav(2, nullptr);
+  wtDrawWarn(s);
   wtDrawBanner(s);  // 12.6
   hubMarkFrameDirty();
   g_dirty = false;
@@ -2598,14 +2681,20 @@ static void wtTab(uint8_t i) {
   else wsOpen(wsm::PageId::Root);
 }
 
-// The Local AI card idle Home's need row `need` stands for (-1 when it has none); noinline keeps its rows out of
-// wtHomeTouch's frame.
-static __attribute__((noinline)) int8_t wtHomeNeedCard(int8_t need) {
-  if (need < 0 || need > 1) return -1;
+// A tap on Home's need row `need`: Judge it for a print that waits for it, the warning's own sheet for a warning. False
+// for the rest ("All clear", the way to the cards), with `card` the third tab's row to open at (-1: none). noinline keeps
+// its rows out of wtHomeTouch's frame.
+static __attribute__((noinline)) bool wtHomeNeedTap(int8_t need, int8_t& card) {
+  card = -1;
+  if (need < 0 || need > 1) return false;
   WtHomeRow rows[2];
   uint8_t others = 0;
   wtHomeRows(rows, others, nullptr, 0);
-  return rows[need].card;
+  card = rows[need].card;
+  if (wtJudgeOpenIndex(card, true)) return true;
+  if (strcmp(rows[need].c.kind, "needs") != 0) return false;
+  wtWarnOpen(rows[need].c);
+  return true;
 }
 
 static bool wtHomeTouch(int16_t x, int16_t y) {
@@ -2621,6 +2710,7 @@ static bool wtHomeTouch(int16_t x, int16_t y) {
   if (wtBannerTouch(x, y)) return true;  // 12.6
   g_ambientActive = false;
   if (wtl::clearShown(g_wtClear)) return wtClearTouch(s, x, y);
+  if (g_wtWarn.shown) return wtWarnTouch(s, x, y);
   const WtPrint w = wtPrint();
   if (wtHomeIdle(w)) {
     const wtl::ViewSpec& v = wtl::view(wtl::View::HomeIdle);
@@ -2631,9 +2721,9 @@ static bool wtHomeTouch(int16_t x, int16_t y) {
       default: return true;
     }
     const wtl::ItemId id = wtl::item(v, hi.index, 0).id;
-    if (id == wtl::ItemId::HomeAi) {  // the full list is on the Local AI tab, opened at the row's item
-      const int8_t card = wtHomeNeedCard(wtl::homeNeedRow(v, hi.index));
-      if (wtJudgeOpenIndex(card, true)) { wsClick(); g_dirty = true; return true; }  // 26 Oct 2026: Judge it
+    if (id == wtl::ItemId::HomeAi) {  // else the full list is on the Local AI tab, opened at the row's item
+      int8_t card = -1;
+      if (wtHomeNeedTap(wtl::homeNeedRow(v, hi.index), card)) { wsClick(); g_dirty = true; return true; }
       g_wtAiOverlay = 0;
       wtHomeIdleForce(false);
       g_wtWorkshopScroll = card > 0 ? (uint8_t)card : 0;  // clamped when the tab draws
@@ -2676,9 +2766,12 @@ static bool wtHomeTouch(int16_t x, int16_t y) {
     if (workshopPlatformState().configuredPrinterCount > 0) setPage(SCREEN_HUB_PRINTER);
     else wsOpenFrom(wsm::PageId::LocalPortal, 0);
     wsClick();
-  } else if (id == wtl::ItemId::HomeExtra) {
-    setPage(SCREEN_HUB_WORKSHOP);
+  } else if (id == wtl::ItemId::HomeExtra) {  // the timer and the Print lab card are on the third tab
+    int8_t card = -1;
+    const bool need = !g_workshopTimerDone && !workshopTimerActive() && wtLabExtraIndex() < 0 && wtHomeNeedTap(0, card);
+    if (!need) setPage(SCREEN_HUB_WORKSHOP);
     wsClick();
+    g_dirty = true;
   }
   return true;
 }
@@ -2691,8 +2784,18 @@ static bool wtHomeTouch(int16_t x, int16_t y) {
 static bool g_wtStopHoldStarted = false;
 static bool g_wtStopHoldValid = false;
 
-static wsm::Rect wtStopTouchRect() {
-  return wtl::holdItemTouch(wsScreen(), wtl::View::PrinterControl, 0, g_wtPrinterScroll, wtl::ItemId::ControlStop);  // off screen (empty) until the list is scrolled to it
+// Stop's button as touched and, in `drawn`, as drawn: both from its row, found by id. Empty while it is scrolled away.
+static wsm::Rect wtStopTouchRect(const WtPrint& w, wsm::Rect& drawn) {
+  const wsm::Screen s = wsScreen();
+  const wtl::ViewSpec& v = wtl::view(wtl::View::PrinterControl);
+  const uint8_t count = wtPrinterCount(v.id, w, 0);
+  drawn = wsm::makeRect(0, 0, 0, 0);
+  for (uint8_t i = 0; i < wtl::itemCount(v, count); ++i) {
+    if (wtl::item(v, i, count).id != wtl::ItemId::ControlStop) continue;
+    const wsm::Rect row = wtl::itemRect(s, v, count, g_wtPrinterScroll, i);
+    if (!row.empty()) drawn = wtl::holdDrawRect(s, row);
+  }
+  return wtl::holdItemTouch(s, v.id, count, g_wtPrinterScroll, wtl::ItemId::ControlStop);
 }
 
 // True (with the drawn button) while a valid Stop hold is in progress.
@@ -2700,14 +2803,10 @@ static bool wtStopHoldTrack(int16_t x, int16_t y, wsm::Rect& drawn) {
   const bool onPage = getScreenState() == SCREEN_HUB_PRINTER && wtPrinterView() == wtl::View::PrinterControl &&
                       !wtl::clearShown(g_wtClear);  // Stop is under the question then
   const WtPrint w = wtPrint();
-  const bool on = onPage && wtControls(w).stopEnabled && wtStopTouchRect().contains(x, y);
+  const bool on = onPage && wtControls(w).stopEnabled && wtStopTouchRect(w, drawn).contains(x, y);
   if (!g_wtStopHoldStarted) { g_wtStopHoldStarted = true; g_wtStopHoldValid = on; }
   else if (!on) g_wtStopHoldValid = false;
-  if (!g_wtStopHoldValid) return false;
-  const wsm::Screen s = wsScreen();
-  const wtl::ViewSpec& v = wtl::view(wtl::View::PrinterControl);
-  drawn = wtl::holdDrawRect(s, wtl::itemRect(s, v, 0, g_wtPrinterScroll, (uint8_t)(v.itemCount - 1)));
-  return true;
+  return g_wtStopHoldValid;
 }
 
 // Reads and clears the hold state of the press that just ended.
@@ -2726,12 +2825,7 @@ static bool wtPrinterTouch(int16_t x, int16_t y, bool longPress) {
   const wtl::View id = wtPrinterView();
   const wtl::ViewSpec& v = wtl::view(id);
   const WtPrint w = wtPrint();
-  uint8_t count = 0;
-  if (id == wtl::View::PrinterAms) {
-    WtTray trays[wtl::kMaxAmsRows];
-    const uint8_t n = wtAmsRows(w, trays, wtl::kMaxAmsRows);
-    count = n ? n : 1;
-  }
+  const uint8_t count = wtPrinterCount(id, w, id == wtl::View::PrinterAms ? wtAmsCount(w) : 0);
   const uint8_t scroll = g_wtPrinterScroll;
   const wtl::Hit h = wtl::hitTest(s, id, count, scroll, x, y);
   switch (h.kind) {
@@ -2850,6 +2944,7 @@ static bool wtWorkshopTouch(int16_t x, int16_t y) {
   if (g_wtAiOverlay == 5) return wtJudgeTouch(s, x, y);  // 26 Oct 2026: the sheet owns the screen (no banner, no tabs)
   if (wtBannerTouch(x, y)) return true;  // 12.6
   if (g_wtAiOverlay) return wtAiOverlayTouch(s, x, y);
+  if (g_wtWarn.shown) return wtWarnTouch(s, x, y);
   const WorkshopInventoryRuntimeSnapshot inv = workshopInventorySnapshot();
   const wtl::View id = inv.credentialConfigured ? wtl::View::WorkshopInventory : wtl::View::WorkshopSetup;
   const wtl::ViewSpec& v = wtl::view(id);
@@ -2877,6 +2972,7 @@ static bool wtWorkshopTouch(int16_t x, int16_t y) {
       case workshop::localai::CardTap::Judge: wtJudgeOpen(c, false); break;
       case workshop::localai::CardTap::Pair: wtOpenPair(); break;
       case workshop::localai::CardTap::Printer: wtOpenPrinter(); break;
+      case workshop::localai::CardTap::Need: if (!wtWarnOpenFirst()) return true; break;
       default: return true;
     }
     wsClick();
@@ -2935,6 +3031,8 @@ static bool hubPressRect(int16_t x, int16_t y, wsm::Rect& out) {
   const wsm::Screen s = wsScreen();
   if ((cur == SCREEN_HUB_PRINTER || (cur == SCREEN_HUB_HOME && !wtCalmShown())) && wtl::clearShown(g_wtClear))
     return wtClearPressRect(s, x, y, out);
+  if (g_wtWarn.shown && !g_wtAiOverlay && (cur == SCREEN_HUB_WORKSHOP || (cur == SCREEN_HUB_HOME && !wtCalmShown())))
+    return wtWarnPressRect(s, x, y, out);
   wtl::View id = wtl::View::Home;
   uint8_t count = 0, scroll = 0;
   const WtPrint w = wtPrint();
@@ -2944,11 +3042,7 @@ static bool hubPressRect(int16_t x, int16_t y, wsm::Rect& out) {
     else scroll = g_wtHomeScroll;
   } else if (cur == SCREEN_HUB_PRINTER) {
     id = wtPrinterView();
-    if (id == wtl::View::PrinterAms) {
-      WtTray trays[wtl::kMaxAmsRows];
-      const uint8_t n = wtAmsRows(w, trays, wtl::kMaxAmsRows);
-      count = n ? n : 1;
-    }
+    count = wtPrinterCount(id, w, id == wtl::View::PrinterAms ? wtAmsCount(w) : 0);
     scroll = g_wtPrinterScroll;
   } else if (cur == SCREEN_HUB_WORKSHOP) {
     if (g_wtAiOverlay == 5) return wtJudgePressRect(s, x, y, out);  // 26 Oct 2026: Judge it
@@ -3005,4 +3099,40 @@ static bool hubPressRect(int16_t x, int16_t y, wsm::Rect& out) {
   }
   out = wtl::hitRect(s, id, count, scroll, h);
   return !out.empty();
+}
+
+// ---------------------------------------------------------------------------
+// 31 Dec 2026: the list a finger that goes down at (x, y) can drag: its scroll position, and in `last` how far it goes.
+// nullptr anywhere else: the header, the tab bar, a sheet or question over the list, and Stop, which is held.
+// ---------------------------------------------------------------------------
+static uint8_t* hubDragList(int16_t x, int16_t y, uint8_t& last) {
+  last = 0;
+  const wsm::Screen s = wsScreen();
+  const ScreenState cur = getScreenState();
+  if (y < wsm::kRowTop || y >= wsm::tabBand(s).y) return nullptr;
+  if (cur == SCREEN_HUB_MORE || cur == SCREEN_HUB_SYSTEM || cur == SCREEN_HUB_CUSTOM) {
+    if (g_rotationPreviewMode || g_wsPick.isOpen() || g_wsDialog != WsDialog::None) return nullptr;
+    last = wsm::maxScroll(s, g_wsPage);  // 0 for a page that isn't a list
+    return &g_wsScroll;
+  }
+  if (wtBannerShown() && wtl::bannerRect(s).contains(x, y)) return nullptr;
+  if (g_wtWarn.shown) return nullptr;
+  const WtPrint w = wtPrint();
+  if (cur == SCREEN_HUB_HOME) {
+    if (wtCalmShown() || wtHomeIdle(w) || wtl::clearShown(g_wtClear)) return nullptr;
+    last = wtl::maxScroll(s, wtl::view(wtl::View::Home), 0);
+    return &g_wtHomeScroll;
+  }
+  if (cur == SCREEN_HUB_PRINTER) {
+    const wtl::ViewSpec& v = wtl::view(wtPrinterView());
+    wsm::Rect drawn;
+    if (wtl::clearShown(g_wtClear) || y < wtl::listTop(v)) return nullptr;
+    if (v.id == wtl::View::PrinterControl && wtStopTouchRect(w, drawn).contains(x, y)) return nullptr;
+    last = wtl::maxScroll(s, v, wtPrinterCount(v.id, w, v.id == wtl::View::PrinterAms ? wtAmsCount(w) : 0));
+    return &g_wtPrinterScroll;
+  }
+  if (cur != SCREEN_HUB_WORKSHOP || g_wtAiOverlay) return nullptr;
+  const wtl::View id = workshopInventorySnapshot().credentialConfigured ? wtl::View::WorkshopInventory : wtl::View::WorkshopSetup;
+  last = wtl::maxScroll(s, wtl::view(id), wtAiCount());
+  return &g_wtWorkshopScroll;
 }

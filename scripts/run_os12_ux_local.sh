@@ -149,6 +149,10 @@ python3 "$ROOT/scripts/validate_os12_touch_audio_fit.py" --repo "$BUILD" --sourc
 # DC-free microphone meter and a gated recording buffer.
 python3 "$ROOT/apply_workshop_os12_review_hardening.py" --repo "$BUILD" --source-root "$ROOT" --apply
 python3 "$ROOT/scripts/validate_os12_review_hardening.py" --repo "$BUILD" --source-root "$ROOT"
+# 31 Dec 2026, from the review of the touchscreen: lists scroll with the finger, a printer error ends on Home instead of the
+# old gauge screen, and the Printer and More icons. The screens' own changes are in the sources installed above.
+python3 "$ROOT/apply_workshop_os12_display_ux.py" --repo "$BUILD" --apply
+python3 "$ROOT/scripts/validate_os12_display_ux.py" --repo "$BUILD"
 # 12.3.9: glanceability and legibility from the 12.3.8 UX critique: a 48 px
 # print percentage with time left and one done-at time beside it on Home and
 # Printer, 14 px row values and toasts, muted not-set-up reasons, and the

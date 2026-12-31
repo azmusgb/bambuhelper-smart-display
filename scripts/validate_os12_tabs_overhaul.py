@@ -103,10 +103,10 @@ def validate_home(hub: str, fragment: str) -> None:
     # (12.3.9: one running-print layout shared with Printer > Status, the
     # percentage in the 48 px numeric font, one done-at time).
     card = block(hub, "static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPrint& w)")
-    for needle in ("jobDisplayName(st)", "wtl::printCardLayout(s, r, true)", "wtDrawRunningPrint(L, w);"):
+    for needle in ("jobDisplayName(st)", "wtl::printCardLayout(s, r, true)", "wtDrawRunningPrint(L, w, line);", "wtDoneAtText(", '"Done %s"'):
         need(card, needle, "Home print status")
-    running = block(hub, "static void wtDrawRunningPrint(const wtl::PrintCardLayout& L, const WtPrint& w)")
-    for needle in ("wtDrawBigPercent(", "wtDurationText(", "wtDoneAtText(", '"Done %s"', "wtDrawProgress("):
+    running = block(hub, "static __attribute__((noinline)) void wtDrawRunningPrint(const wtl::PrintCardLayout& L, const WtPrint& w, const char* second)")
+    for needle in ("wtDrawBigPercent(", "wtDurationText(", "wtDrawProgress("):
         need(running, needle, "Home print status")
     need(block(hub, "static void wtDrawBigPercent(const wsm::Rect& r, uint8_t pct, uint16_t color, uint16_t bg)"), "tft.setTextFont(6);",
          "48 px percentage")
@@ -218,7 +218,9 @@ def validate_printer(hub: str, fragment: str) -> None:
     # Pause/Resume is the primary action; Stop is outlined, never filled red.
     stop_draw = block(hub, "static void wtDrawStop(const wsm::Screen& s, const wsm::Rect& row, const WtControls& c)")
     forbid(stop_draw, "fillRoundRect(b.x, b.y, b.w, b.h, 10, OS12V_RED)", "Stop drawn as a filled red button")
-    need(block(hub, "static void wtDrawPrimary(const wsm::Rect& row, const WtControls& c)"), "OS12V_ACCENT", "Pause is the filled primary")
+    need(block(hub, "static void wtDrawPrimary(const wsm::Rect& row, const WtControls& c)"),
+         "c.clear || c.resume ? ::ui::ButtonStyle::Primary : ::ui::ButtonStyle::Plain",
+         "31 Dec 2026: filled only when the printer waits for it (Clear plate, Resume); Pause is a plain button")
 
 
 def validate_workshop(hub: str, fragment: str) -> None:

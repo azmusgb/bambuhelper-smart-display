@@ -336,7 +336,7 @@ static void wtJudgeDrawStatus(const wlab::Box& b) {
   switch (st) {
     case wlab::State::Empty:
       text = u.loading ? "Loading..." : u.error[0] ? u.error : "Nothing to judge right now.";
-      color = u.loading ? OS12V_MUTED : OS12V_AMBER;
+      color = u.loading ? OS12V_MUTED : u.error[0] ? OS12V_AMBER : OS12V_TEXT;  // nothing to judge is not a problem
       break;
     case wlab::State::PhoneOnly: text = g_wtJudge.s.reason; break;
     case wlab::State::Draft:
@@ -399,7 +399,7 @@ static __attribute__((noinline)) void wtDrawJudge(const wsm::Screen& s) {
     ::ui::ellipsize(canvas, title, toast ? UiFont::Fs4 : UiFont::Fs5, L.title.w, shown, sizeof(shown));
     if (toast) ::ui::ellipsize(canvas, g_wsToast, UiFont::Fs3, L.title.w, note, sizeof(note));
     ::ui::Frame::draw(canvas, shown, ::ui::Level::One, toast ? note : nullptr, UI_COLOR_WARN);
-    ::ui::Button::draw(canvas, ::ui::Rect{L.later.x, L.later.y, L.later.w, L.later.h}, "Later", ::ui::ButtonStyle::Plain, true);
+    if (L.hasLater) ::ui::Button::draw(canvas, ::ui::Rect{L.later.x, L.later.y, L.later.w, L.later.h}, "Later", ::ui::ButtonStyle::Plain, true);
     for (uint8_t r = 0; r < L.rowCount; ++r) {
       const wlab::ChipRow& row = L.rows[r];
       if (!row.shown) continue;

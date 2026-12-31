@@ -97,7 +97,7 @@ def apply(repo: Path) -> None:
     backend = load(backend_path)
     for needle, label in (
         ("static bool wsCameraView(wsm::PageId id)", "12.3.9 More pages (more_pages.cppfrag)"),
-        ("static void wtDrawRunningPrint(const wtl::PrintCardLayout& L, const WtPrint& w)", "12.3.9 tab pages (tabs_pages.cppfrag)"),
+        ("void wtDrawRunningPrint(const wtl::PrintCardLayout& L, const WtPrint& w, const char* second)", "12.3.9 tab pages (tabs_pages.cppfrag)"),
     ):
         if needle not in hub:
             raise PatchError(f"smart_hub.cpp lacks the {label}")

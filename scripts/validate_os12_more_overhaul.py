@@ -25,7 +25,7 @@ REMOVED_VIEW_IDS = (
     "system", "system-network", "system-time-locale", "system-network-address",
     "system-network-review", "hardware-power", "hardware-cooldown",
     "media", "media-lab", "display-quick", "display-schedule", "display-behavior", "display-visual",
-    "display-signals", "display-theme", "display-gauge-colors", "display-gauge-scales",
+    "display-signals", "display-theme", "display-gauges", "display-gauge-colors", "display-gauge-scales",
     "display-gauge-behavior", "display-glow", "display-layout", "display-extras",
     "hardware-sound", "hardware-finish", "hardware-error", "tools", "custom",
 )

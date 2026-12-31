@@ -225,6 +225,24 @@ inline int8_t homeSummaryIndex(const Card* cards, uint8_t n, uint8_t& others) {
 // `hiddenCardId` (Later on the Judge it sheet): that Local AI card, and Pi Hub's "localai:<id>" item for it, are left
 // out on this display only; the rest of the list moves up. `needsTotal` (the feed's needsCount: Pi Hub's whole list,
 // of which at most six are sent) makes "+N more" count the items not sent too; 0 when the feed didn't say.
+//
+// 31 Dec 2026: `pictureHere`: this display had a picture from the printer camera itself a short while ago, so Pi Hub's
+// "No picture from the printer camera" is left out here too, and not counted. By id, as this display keeps it (31
+// characters); the title is cut in the feed and isn't an identity.
+static const char kCameraNeedId[] = "pi:No picture from the printer";
+static const uint32_t kPictureFreshMs = 30UL * 60UL * 1000UL;
+inline bool isCameraNeed(const char* id) { return id && !strncmp(id, kCameraNeedId, sizeof(kCameraNeedId) - 1); }
+// `lastAt` is the millis() of the last picture drawn, 0 for none since the start.
+inline bool pictureFresh(uint32_t now, uint32_t lastAt) { return lastAt && (uint32_t)(now - lastAt) < kPictureFreshMs; }
+
+// What this display can do about a warning: open the camera, or the printer's page for one of its own errors. For
+// anything else the sheet only says it in full.
+enum class NeedGo : uint8_t { None = 0, Camera, Printer };
+inline NeedGo needGo(const char* id) {
+  if (isCameraNeed(id)) return NeedGo::Camera;
+  return id && !strncmp(id, "pi:source:hms:", 14) ? NeedGo::Printer : NeedGo::None;
+}
+
 inline bool hiddenItem(const char* id, const char* hidden, bool fromPi) {
   if (!hidden || !hidden[0] || !id) return false;
   if (fromPi) return !strncmp(id, "localai:", 8) && !strcmp(id + 8, hidden);
@@ -232,7 +250,8 @@ inline bool hiddenItem(const char* id, const char* hidden, bool fromPi) {
 }
 
 inline uint8_t homeSummaryTop(const Need* needs, uint8_t n, bool needsPresent, const Card* cards, uint8_t nc, int8_t out[2],
-                              bool& fromNeeds, uint8_t& others, const char* hiddenCardId = nullptr, uint16_t needsTotal = 0) {
+                              bool& fromNeeds, uint8_t& others, const char* hiddenCardId = nullptr, uint16_t needsTotal = 0,
+                              bool pictureHere = false) {
   out[0] = out[1] = -1;
   others = 0;
   fromNeeds = needsPresent;
@@ -240,7 +259,7 @@ inline uint8_t homeSummaryTop(const Need* needs, uint8_t n, bool needsPresent, c
     if (!needs || !n) return 0;
     uint8_t shown = 0, total = 0;
     for (uint8_t i = 0; i < n; ++i) {
-      if (hiddenItem(needs[i].id, hiddenCardId, true)) continue;
+      if (hiddenItem(needs[i].id, hiddenCardId, true) || (pictureHere && isCameraNeed(needs[i].id))) continue;
       ++total;
       if (shown < 2) out[shown++] = (int8_t)i;
     }
@@ -266,7 +285,8 @@ inline uint8_t homeSummaryTop(const Need* needs, uint8_t n, bool needsPresent, c
 // 31 Oct 2026: idle Home's two rows as the UI draws them, chosen where the feed keeps its cards and needs, so the UI
 // never copies the whole feed (about 3 KB) onto the 8 KB loop task: homeSummaryTop's rows, a need turned into a
 // "needs" row card, and card[k] the Local AI tab's row for row k (-1 when it has none: Pi Hub's "localai:<card id>"
-// items open the tab at that card). Unused rows are empty with card -1.
+// items open the tab at that card, "pi:lab:<project>:<run>" at the card that asks to judge that run). Unused rows are
+// empty with card -1.
 struct HomeTop {
   Card row[2];
   int8_t card[2];
@@ -275,17 +295,17 @@ struct HomeTop {
   bool fromNeeds;
 };
 inline void homeTop(const Need* needs, uint8_t nn, bool needsPresent, const Card* cards, uint8_t nc, const char* hiddenCardId,
-                    uint16_t needsTotal, HomeTop& t) {
+                    uint16_t needsTotal, HomeTop& t, bool pictureHere = false) {
   t = HomeTop{};
   t.card[0] = t.card[1] = -1;
   int8_t idx[2];
-  t.rows = homeSummaryTop(needs, nn, needsPresent, cards, nc, idx, t.fromNeeds, t.others, hiddenCardId, needsTotal);
+  t.rows = homeSummaryTop(needs, nn, needsPresent, cards, nc, idx, t.fromNeeds, t.others, hiddenCardId, needsTotal, pictureHere);
   for (uint8_t k = 0; k < t.rows; ++k) {
     Card& c = t.row[k];
     if (!t.fromNeeds) { c = cards[idx[k]]; t.card[k] = idx[k]; continue; }
     const Need& n = needs[idx[k]];
     copyUtf8(c.kind, sizeof(c.kind), "needs");
-    copyUtf8(c.title, sizeof(c.title), n.title);
+    copyUtf8(c.title, sizeof(c.title), isCameraNeed(n.id) ? "No camera picture" : n.title);  // the feed cuts its own to 24
     copyUtf8(c.text, sizeof(c.text), n.detail);
     copyUtf8(c.id, sizeof(c.id), n.id);
     c.tone = n.tone;
@@ -293,7 +313,25 @@ inline void homeTop(const Need* needs, uint8_t nn, bool needsPresent, const Card
     const char* cardId = !strncmp(n.id, "localai:", 8) ? n.id + 8 : nullptr;
     for (uint8_t i = 0; cardId && i < nc; ++i)
       if (cards[i].id[0] && !strcmp(cards[i].id, cardId)) { t.card[k] = (int8_t)i; break; }
+    const char* run = !strncmp(n.id, "pi:lab:", 7) ? strrchr(n.id, ':') + 1 : nullptr;
+    for (uint8_t i = 0; run && run[0] && i < nc; ++i)
+      if (!strcmp(cards[i].kind, "lab") && !strcmp(cards[i].ask, "lab-judge") && !strcmp(cards[i].run, run)) { t.card[k] = (int8_t)i; break; }
   }
+}
+
+// 31 Dec 2026: the third tab's "Needs you" card, from the same list as Home's rows, so it never names a warning this
+// display left out. As sent when the feed had no list, or when Pi Hub couldn't read the printer.
+inline void needsCard(Card& c, const HomeTop& t) {
+  if (strcmp(c.kind, "needs") != 0 || !t.fromNeeds || !strcmp(c.id, "needs-unread")) return;
+  if (t.rows) { copyUtf8(c.text, sizeof(c.text), t.row[0].title); return; }
+  if (t.others) {  // the ones left were not sent: nothing to open here
+    snprintf(c.text, sizeof(c.text), "%u more on Pi Hub", (unsigned)t.others);
+    c.tone = Tone::Info;
+    return;
+  }
+  copyUtf8(c.title, sizeof(c.title), "All clear");
+  copyUtf8(c.text, sizeof(c.text), "Nothing about printing needs you.");
+  c.tone = Tone::Ok;
 }
 
 // The calm screen's rotation without the card Later hid (`hidden`, its index; -1 for none): shown position k is card
@@ -308,12 +346,14 @@ inline bool isJudgeCard(const Card& c) {
   return !strcmp(c.kind, "lab") && !strcmp(c.ask, "lab-judge") && c.run[0];
 }
 
-// What a tap on a card of the third tab opens: the Judge it sheet, pairing while nothing is paired, or Printer while its
-// plate waits to be cleared. Nothing else: the row already says all there is, and it draws no chevron.
-enum class CardTap : uint8_t { None = 0, Judge, Pair, Printer };
+// What a tap on a card of the third tab opens: the Judge it sheet, pairing while nothing is paired, Printer while its
+// plate waits to be cleared, or (31 Dec 2026) the first warning's own sheet. Nothing else: the row already says all there
+// is, and it draws no chevron.
+enum class CardTap : uint8_t { None = 0, Judge, Pair, Printer, Need };
 inline CardTap cardTap(const Card& c, bool configured, bool plateIsWaiting) {
   if (isJudgeCard(c)) return CardTap::Judge;
   if (!strcmp(c.kind, "status") && !configured) return CardTap::Pair;
+  if (!strcmp(c.kind, "needs") && toneRank(c.tone) >= 3) return CardTap::Need;
   return !strcmp(c.kind, "printer") && plateIsWaiting ? CardTap::Printer : CardTap::None;
 }
 

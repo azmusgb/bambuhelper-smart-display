@@ -82,6 +82,7 @@ extern "C" uint32_t workshop_x2d_frames_shown(void) __attribute__((weak));
 // the page says it is waiting (the Playing lamp and "Video playing" would claim what nobody has seen). A build without
 // that backend (the demo video) has no such count and keeps its words.
 static wkit::PictureRedraw g_wsPictureRedraw;
+static uint32_t g_wsPictureAt = 0;  // when this display last drew a printer camera frame (millis, 0 = not since the start)
 static bool wsPictureWaiting() { return wsVideoSessionActive() && workshop_x2d_frames_shown && workshop_x2d_frames_shown() == 0; }
 
 static void wsVideoStart() {
@@ -351,25 +352,18 @@ static void wsColorText(char* out, size_t len, uint16_t color) { wsTitleCase(out
 static void wsTab(uint8_t i);
 static void wsClick();
 static ::ui::PickerOption g_wsPickOpt[::ui::Picker::kMaxOptions];
-static char g_wsPickText[24][16];  // generated labels (colours, themes, gauges); the zone and format names are static
+static char g_wsPickText[24][16];  // generated labels (colours); the zone and format names are static
 static char g_wsNightText[wnight::kOptionCount][9];  // the 96 night-mode times, "10:15 PM" at most
 
 static void wsKitFontsReleased() { setFont(tft, FONT_NONE); }
 
 static bool wsPickIsColour(wsm::RowId id) {
-  return id == wsm::RowId::GaugeArc || id == wsm::RowId::GaugeLabel || id == wsm::RowId::GaugeValue || id == wsm::RowId::WarnColor ||
-         id == wsm::RowId::ClockTimeColor || id == wsm::RowId::ClockDateColor || id == wsm::RowId::GlowColor;
+  return id == wsm::RowId::GlowColor;
 }
 
 static uint16_t* wsPickColourSlot(wsm::RowId id) {
   using R = wsm::RowId;
   switch (id) {
-    case R::GaugeArc: return &hubSelectedGaugeColors()->arc;
-    case R::GaugeLabel: return &hubSelectedGaugeColors()->label;
-    case R::GaugeValue: return &hubSelectedGaugeColors()->value;
-    case R::WarnColor: return &dispSettings.warnColor;
-    case R::ClockTimeColor: return &dispSettings.clockTimeColor;
-    case R::ClockDateColor: return &dispSettings.clockDateColor;
     case R::GlowColor: return &dispSettings.glowColor;
     default: return nullptr;
   }
@@ -385,16 +379,12 @@ static bool wsPickIsHms(wsm::RowId id) {
 #endif
 }
 
-// How long the finish screen stays (minutes; 0 is immediately): the presets the older step walked through.
-static const uint16_t kWsFinishMins[] = {0, 1, 3, 5, 10, 15, 30, 60};
 static wnight::Quiet wsQuiet() { return wnight::Quiet{buzzerSettings.quietEnabled, buzzerSettings.quietStartMin, buzzerSettings.quietEndMin}; }
 
 static bool wsPickKnown(wsm::RowId id) {
   using R = wsm::RowId;
-  return wsPickIsColour(id) || id == R::TimeZone || id == R::DateFormat || id == R::AfterPrint || id == R::Theme || id == R::NightStart ||
-         id == R::NightEnd || id == R::GaugeSelect || id == R::Smoothing || id == R::ClockTimeSize || id == R::ClockDateSize ||
-         id == R::TimeReadout || id == R::FinishTimeout || id == R::FanReadout || id == R::PlugReadout || id == R::GlowMode ||
-         id == R::GlowStyle || id == R::GlowDuration || id == R::StandbyBrightness || id == R::LedFinishEffect || id == R::QuietStart || id == R::QuietEnd ||
+  return wsPickIsColour(id) || id == R::TimeZone || id == R::DateFormat || id == R::NightStart || id == R::NightEnd || id == R::PlugReadout ||
+         id == R::GlowMode || id == R::GlowStyle || id == R::GlowDuration || id == R::LedFinishEffect || id == R::QuietStart || id == R::QuietEnd ||
          wsPickIsHms(id);
 }
 
@@ -415,22 +405,8 @@ static int wsPickCurrent(wsm::RowId id) {
       return -1;
     }
     case R::DateFormat: return netSettings.dateFormat < 6U ? (int)netSettings.dateFormat : -1;
-    case R::AfterPrint: return hubAfterPrintMode();
-    case R::Theme: return hubThemePresetIndex();
     case R::NightStart: return wnight::indexOf(dpSettings.nightStartMin);
     case R::NightEnd: return wnight::indexOf(dpSettings.nightEndMin);
-    case R::GaugeSelect: return g_displayGaugeColorIndex < 12U ? (int)g_displayGaugeColorIndex : -1;
-    case R::Smoothing: return dispSettings.gaugeSmoothing < 4U ? (int)dispSettings.gaugeSmoothing : -1;
-    case R::ClockTimeSize: return dispSettings.clockTimeSize < 4U ? (int)dispSettings.clockTimeSize : -1;
-    case R::ClockDateSize: return dispSettings.clockDateSize < 4U ? (int)dispSettings.clockDateSize : -1;
-    case R::TimeReadout: return dispSettings.timeDisplayMode < 3U ? (int)dispSettings.timeDisplayMode : -1;
-    case R::FinishTimeout:
-      for (unsigned i = 0; i < sizeof(kWsFinishMins) / sizeof(kWsFinishMins[0]); ++i) if (kWsFinishMins[i] == dpSettings.finishDisplayMins) return (int)i;
-      return -1;
-    case R::StandbyBrightness:
-      for (unsigned i = 0; i < sizeof(kWsLevels) / sizeof(kWsLevels[0]); ++i) if (kWsLevels[i] == dpSettings.screensaverBrightness) return (int)i;
-      return -1;
-    case R::FanReadout: return dispSettings.fanMatchPrinter ? 1 : 0;
     case R::PlugReadout: {
       const WsPlug plug = wsPlug();
       return plug.on && tasmotaSettings[plug.index].displayMode < 3U ? (int)tasmotaSettings[plug.index].displayMode : -1;
@@ -483,51 +459,6 @@ static int wsPickBuild(wsm::RowId id) {
       wsPickStatic(kLabels, 6);
       return 6;
     }
-    case R::AfterPrint: {
-      static const char* const kLabels[] = {"Stay on", "Show clock", "Screen off"};
-      wsPickStatic(kLabels, 3);
-      return 3;
-    }
-    case R::Smoothing: {
-      static const char* const kLabels[] = {"Off", "Slow", "Normal", "Fast"};
-      wsPickStatic(kLabels, 4);
-      return 4;
-    }
-    case R::ClockTimeSize:
-    case R::ClockDateSize: {
-      static const char* const kLabels[] = {"Auto", "Normal", "Medium", "Large"};
-      wsPickStatic(kLabels, 4);
-      return 4;
-    }
-    case R::TimeReadout: {
-      static const char* const kLabels[] = {"Finish time", "Time left", "Both"};
-      wsPickStatic(kLabels, 3);
-      return 3;
-    }
-    case R::FinishTimeout: {
-      const int count = (int)(sizeof(kWsFinishMins) / sizeof(kWsFinishMins[0]));
-      for (n = 0; n < count; ++n) {
-        if (kWsFinishMins[n] == 0) strlcpy(g_wsPickText[n], "Immediately", sizeof(g_wsPickText[n]));
-        else snprintf(g_wsPickText[n], sizeof(g_wsPickText[n]), "%u min", (unsigned)kWsFinishMins[n]);
-        g_wsPickOpt[n] = ::ui::PickerOption();
-        g_wsPickOpt[n].label = g_wsPickText[n];
-      }
-      return n;
-    }
-    case R::StandbyBrightness: {
-      const int count = (int)(sizeof(kWsLevels) / sizeof(kWsLevels[0]));
-      for (n = 0; n < count; ++n) {
-        wsPercentText(g_wsPickText[n], sizeof(g_wsPickText[n]), (uint8_t)kWsLevels[n], "Screen off");
-        g_wsPickOpt[n] = ::ui::PickerOption();
-        g_wsPickOpt[n].label = g_wsPickText[n];
-      }
-      return n;
-    }
-    case R::FanReadout: {
-      static const char* const kLabels[] = {"Exact %", "Like printer"};
-      wsPickStatic(kLabels, 2);
-      return 2;
-    }
     case R::PlugReadout: {
       static const char* const kLabels[] = {"Alternate", "Power", "Layer"};
       wsPickStatic(kLabels, 3);
@@ -565,20 +496,6 @@ static int wsPickBuild(wsm::RowId id) {
       return 3;
     }
 #endif
-    case R::Theme:
-      for (n = 0; n < HUB_THEME_COUNT && n < 24; ++n) {
-        wsTitleCase(g_wsPickText[n], sizeof(g_wsPickText[n]), HUB_THEMES[n].label);
-        g_wsPickOpt[n] = ::ui::PickerOption();
-        g_wsPickOpt[n].label = g_wsPickText[n];
-      }
-      return n;
-    case R::GaugeSelect:
-      for (n = 0; n < 12; ++n) {
-        wsTitleCase(g_wsPickText[n], sizeof(g_wsPickText[n]), hubGaugeName((uint8_t)n));
-        g_wsPickOpt[n] = ::ui::PickerOption();
-        g_wsPickOpt[n].label = g_wsPickText[n];
-      }
-      return n;
     case R::QuietStart:  // Off, then every 15 minutes: no time doubles as off
       g_wsPickOpt[0] = ::ui::PickerOption();
       g_wsPickOpt[0].label = "Off";
@@ -632,17 +549,6 @@ static const char* wsPickApply(int index) {
       saveSettings();
       wsClick();
       return nullptr;
-    case R::AfterPrint:
-      if (index >= 3) return wkit::PickerSession::kNotKept;
-      dpSettings.keepDisplayOn = index == 0;
-      if (index != 0) dpSettings.showClockAfterFinish = index == 1;
-      hubPersistDisplay(false);
-      return nullptr;
-    case R::Theme:
-      if (index >= (int)HUB_THEME_COUNT) return wkit::PickerSession::kNotKept;
-      hubApplyThemePreset((uint8_t)index);
-      hubPersistDisplayExpert();
-      return nullptr;
     case R::QuietStart: {
       wnight::Quiet q = wsQuiet();
       if (!wnight::chooseQuietStart(q, index)) return wkit::PickerSession::kNotKept;
@@ -663,21 +569,6 @@ static const char* wsPickApply(int index) {
       if (wnight::minutesOf(index) < 0) return wkit::PickerSession::kNotKept;
       (id == R::NightStart ? dpSettings.nightStartMin : dpSettings.nightEndMin) = (uint16_t)wnight::minutesOf(index);
       hubPersistDisplay(true);
-      return nullptr;
-    case R::FinishTimeout:
-      if ((size_t)index >= sizeof(kWsFinishMins) / sizeof(kWsFinishMins[0])) return wkit::PickerSession::kNotKept;
-      dpSettings.finishDisplayMins = kWsFinishMins[index];
-      hubPersistDisplay(false);
-      return nullptr;
-    case R::StandbyBrightness:
-      if ((size_t)index >= sizeof(kWsLevels) / sizeof(kWsLevels[0])) return wkit::PickerSession::kNotKept;
-      dpSettings.screensaverBrightness = (uint8_t)kWsLevels[index];
-      hubPersistDisplay(false);
-      return nullptr;
-    case R::FanReadout:
-      if (index > 1) return wkit::PickerSession::kNotKept;
-      dispSettings.fanMatchPrinter = index == 1;
-      hubPersistDisplay(false);
       return nullptr;
     case R::PlugReadout: {
       const WsPlug plug = wsPlug();
@@ -712,27 +603,6 @@ static const char* wsPickApply(int index) {
       hubPersistDisplay(false);
       return nullptr;
 #endif
-    case R::GaugeSelect:
-      if (index >= 12) return wkit::PickerSession::kNotKept;
-      g_displayGaugeColorIndex = (uint8_t)index;
-      wsClick();
-      return nullptr;
-    case R::Smoothing:
-      if (index >= 4) return wkit::PickerSession::kNotKept;
-      dispSettings.gaugeSmoothing = (uint8_t)index;
-      hubPersistDisplayExpert();
-      return nullptr;
-    case R::ClockTimeSize:
-    case R::ClockDateSize:
-      if (index >= 4) return wkit::PickerSession::kNotKept;
-      (id == R::ClockTimeSize ? dispSettings.clockTimeSize : dispSettings.clockDateSize) = (uint8_t)index;
-      hubPersistDisplay(false);
-      return nullptr;
-    case R::TimeReadout:
-      if (index >= 3) return wkit::PickerSession::kNotKept;
-      dispSettings.timeDisplayMode = (uint8_t)index;
-      hubPersistDisplay(false);
-      return nullptr;
     default: return wkit::PickerSession::kNotKept;
   }
 }
@@ -1005,7 +875,14 @@ static void wsRowView(wsm::RowId id, WsRowView& v) {
       break;
     case R::HealthPrinter:
       if (!wsPrinterConfigured()) strlcpy(v.value, "Not set up", sizeof(v.value));
-      else { strlcpy(v.value, wsPrinterOnline() ? "Connected" : "Offline", sizeof(v.value)); v.valueColor = wsPrinterOnline() ? OS12V_GREEN : OS12V_AMBER; }
+      else {
+        // Its Wi-Fi strength was on Printer > Status, under the fold.
+        const int rssi = displayedPrinter().state.wifiSignal;
+        if (!wsPrinterOnline()) strlcpy(v.value, "Offline", sizeof(v.value));
+        else if (rssi < 0) snprintf(v.value, sizeof(v.value), "Connected · %d dBm", rssi);
+        else strlcpy(v.value, "Connected", sizeof(v.value));
+        v.valueColor = wsPrinterOnline() ? OS12V_GREEN : OS12V_AMBER;
+      }
       break;
     case R::HealthUptime:
       wsUptimeText(v.value, sizeof(v.value));
@@ -1016,57 +893,21 @@ static void wsRowView(wsm::RowId id, WsRowView& v) {
       wsPercentText(v.value, sizeof(v.value), brightness, nullptr);
       v.valueColor = OS12V_TEXT;
       break;
-    case R::StandbyBrightness:
-      wsPercentText(v.value, sizeof(v.value), dpSettings.screensaverBrightness, "Screen off");
-      v.valueColor = OS12V_TEXT;
-      break;
-    case R::ClockScheduleNav:
-      strlcpy(v.value, dpSettings.nightModeEnabled ? "Night mode on" : "Night mode off", sizeof(v.value));
-      break;
-    case R::GaugesNav: {
-      char theme[24];
-      wsTitleCase(theme, sizeof(theme), hubThemePresetLabel());
-      snprintf(v.value, sizeof(v.value), "%s colours", theme);
-      break;
-    }
-    case R::AfterPrint: {
-      static const char* kModes[] = {"Stay on", "Show clock", "Screen off"};
-      strlcpy(v.value, kModes[hubAfterPrintMode() % 3U], sizeof(v.value));
-      v.valueColor = OS12V_TEXT;
-      break;
-    }
-    case R::FinishTimeout:
-      if (dpSettings.keepDisplayOn) { v.enabled = false; v.reason = "After a print is Stay on"; break; }
-      if (dpSettings.finishDisplayMins == 0) strlcpy(v.value, "Immediately", sizeof(v.value));
-      else snprintf(v.value, sizeof(v.value), "%u min", (unsigned)dpSettings.finishDisplayMins);
-      v.valueColor = OS12V_TEXT;
-      break;
-    case R::DoorAck: v.on = dpSettings.doorAckEnabled; break;
-    case R::KeepPrintScreen: v.on = dpSettings.keepPrintScreen; break;
-    case R::FinishTime: v.on = dpSettings.finishShowTime; break;
-    case R::TimeReadout: {
-      static const char* kModes[] = {"Finish time", "Time left", "Both"};
-      strlcpy(v.value, kModes[dispSettings.timeDisplayMode % 3U], sizeof(v.value));
-      v.valueColor = OS12V_TEXT;
-      break;
-    }
-    case R::AnimatedBar: v.on = dispSettings.animatedBar; break;
-    case R::SmallLabels: v.on = dispSettings.smallLabels; break;
-    case R::FanReadout:
-      strlcpy(v.value, dispSettings.fanMatchPrinter ? "Like printer" : "Exact %", sizeof(v.value));
-      v.valueColor = OS12V_TEXT;
-      break;
-    case R::StatusReadout: v.on = !dispSettings.hideStatusReadout; break;
-    case R::Theme:
-      wsTitleCase(v.value, sizeof(v.value), hubThemePresetLabel());
-      v.valueColor = OS12V_TEXT;
+    case R::NightNav:
+      if (!dpSettings.nightModeEnabled) strlcpy(v.value, "Off", sizeof(v.value));
+      else {
+        char from[9], to[9];
+        wnight::format(from, sizeof(from), dpSettings.nightStartMin, netSettings.use24h);
+        wnight::format(to, sizeof(to), dpSettings.nightEndMin, netSettings.use24h);
+        snprintf(v.value, sizeof(v.value), "%s to %s", from, to);
+      }
       break;
     case R::AmbientHome: v.on = g_ambientEnabled; break;
     case R::Rotation:
       snprintf(v.value, sizeof(v.value), "%s", tft.width() > tft.height() ? "Landscape" : "Portrait");
       v.button = "Change";
       break;
-    // ---- Clock & schedule ----
+    // ---- Night mode ----
     case R::NightMode: v.on = dpSettings.nightModeEnabled; break;
     case R::NightBrightness:
       wsPercentText(v.value, sizeof(v.value), dpSettings.nightBrightness, "Screen off");
@@ -1080,73 +921,6 @@ static void wsRowView(wsm::RowId id, WsRowView& v) {
       wnight::format(v.value, sizeof(v.value), dpSettings.nightEndMin, netSettings.use24h);
       v.valueColor = OS12V_TEXT;
       break;
-    case R::PongClock: v.on = dispSettings.pongClock; break;
-    case R::ClockTimeSize:
-    case R::ClockDateSize: {
-      static const char* kSizes[] = {"Auto", "Normal", "Medium", "Large"};
-      strlcpy(v.value, kSizes[(id == R::ClockTimeSize ? dispSettings.clockTimeSize : dispSettings.clockDateSize) % 4U], sizeof(v.value));
-      v.valueColor = OS12V_TEXT;
-      break;
-    }
-    case R::ClockShowDate: v.on = !dispSettings.hideClockDate; break;
-    case R::ClockInfo: v.on = dispSettings.showClockInfo; break;
-    case R::ClockTimeColor:
-      wsColorText(v.value, sizeof(v.value), dispSettings.clockTimeColor);
-      v.valueColor = OS12V_TEXT;
-      break;
-    case R::ClockDateColor:
-      wsColorText(v.value, sizeof(v.value), dispSettings.clockDateColor);
-      v.valueColor = OS12V_TEXT;
-      break;
-    // ---- Gauges ----
-    case R::GaugeSelect:
-      wsTitleCase(v.value, sizeof(v.value), hubGaugeName(g_displayGaugeColorIndex));
-      v.valueColor = OS12V_ACCENT;
-      break;
-    case R::GaugeArc:
-      wsColorText(v.value, sizeof(v.value), hubSelectedGaugeColors()->arc);
-      v.valueColor = OS12V_TEXT;
-      break;
-    case R::GaugeLabel:
-      wsColorText(v.value, sizeof(v.value), hubSelectedGaugeColors()->label);
-      v.valueColor = OS12V_TEXT;
-      break;
-    case R::GaugeValue:
-      wsColorText(v.value, sizeof(v.value), hubSelectedGaugeColors()->value);
-      v.valueColor = OS12V_TEXT;
-      break;
-    case R::NozzleScale: snprintf(v.value, sizeof(v.value), "%u°C", (unsigned)dispSettings.nozzleScaleMax); v.valueColor = OS12V_TEXT; break;
-    case R::BedScale: snprintf(v.value, sizeof(v.value), "%u°C", (unsigned)dispSettings.bedScaleMax); v.valueColor = OS12V_TEXT; break;
-    case R::ChamberScale: snprintf(v.value, sizeof(v.value), "%u°C", (unsigned)dispSettings.chamberScaleMax); v.valueColor = OS12V_TEXT; break;
-    case R::PowerScale: snprintf(v.value, sizeof(v.value), "%u W", (unsigned)dispSettings.powerScaleW); v.valueColor = OS12V_TEXT; break;
-    case R::Smoothing: {
-      static const char* kModes[] = {"Off", "Slow", "Normal", "Fast"};
-      strlcpy(v.value, kModes[dispSettings.gaugeSmoothing % 4U], sizeof(v.value));
-      v.valueColor = OS12V_TEXT;
-      break;
-    }
-    case R::WarnAt:
-      if (dispSettings.warnThresholdPct == 0) strlcpy(v.value, "Off", sizeof(v.value));
-      else snprintf(v.value, sizeof(v.value), "%u%% of scale", (unsigned)dispSettings.warnThresholdPct);
-      v.valueColor = OS12V_TEXT;
-      break;
-    case R::WarnColor:
-      if (dispSettings.warnThresholdPct == 0) { v.enabled = false; v.reason = "Warning is off"; break; }
-      wsColorText(v.value, sizeof(v.value), dispSettings.warnColor);
-      v.valueColor = OS12V_TEXT;
-      break;
-    case R::GaugeDefaults:
-      strlcpy(v.value, "Normal smoothing, no warning", sizeof(v.value));
-      v.button = "Reset";
-      break;
-    case R::Ams8Slot: v.on = dispSettings.landscape8Slots; break;
-    case R::Ams9Slot: v.on = dispSettings.portrait9Slots; break;
-    case R::SplitView: v.on = rotState.splitEnabled; break;
-    case R::SplitForce:
-      if (!rotState.splitEnabled) { v.enabled = false; v.reason = "Split view is off"; break; }
-      v.on = rotState.splitForce;
-      break;
-    case R::AmsTrayTypes: v.on = dispSettings.amsTrayTypes; break;
     // ---- Sound & Alerts ----
     case R::EventSounds: v.on = buzzerSettings.enabled; break;
     case R::TouchSounds: v.on = buzzerSettings.buttonClick; break;
@@ -1455,30 +1229,9 @@ static void wsRowTap(wsm::RowId id, wsm::Part part) {
       brightness = (uint8_t)wsStepList(brightness, kWsMainLevels, 4, dir);
       hubPersistDisplay(true);
       break;
-    case R::StandbyBrightness:
-      dpSettings.screensaverBrightness = (uint8_t)wsStepList(dpSettings.screensaverBrightness, kWsLevels, 5, dir);
-      hubPersistDisplay(false);
-      break;
-    case R::AfterPrint: hubCycleAfterPrint(dir < 0); hubPersistDisplay(false); break;
-    case R::FinishTimeout:
-      dpSettings.finishDisplayMins = hubStepFinishDelay(dpSettings.finishDisplayMins, dir < 0);
-      hubPersistDisplay(false);
-      break;
-    case R::DoorAck: dpSettings.doorAckEnabled = !dpSettings.doorAckEnabled; hubPersistDisplay(false); break;
-    case R::KeepPrintScreen: dpSettings.keepPrintScreen = !dpSettings.keepPrintScreen; hubPersistDisplay(false); break;
-    case R::FinishTime: dpSettings.finishShowTime = !dpSettings.finishShowTime; hubPersistDisplay(false); break;
-    case R::TimeReadout:
-      dispSettings.timeDisplayMode = (uint8_t)((dispSettings.timeDisplayMode + (dir < 0 ? 2U : 1U)) % 3U);
-      hubPersistDisplay(false);
-      break;
-    case R::AnimatedBar: dispSettings.animatedBar = !dispSettings.animatedBar; hubPersistDisplay(false); break;
-    case R::SmallLabels: dispSettings.smallLabels = !dispSettings.smallLabels; hubPersistDisplay(false); break;
-    case R::FanReadout: dispSettings.fanMatchPrinter = !dispSettings.fanMatchPrinter; hubPersistDisplay(false); break;
-    case R::StatusReadout: dispSettings.hideStatusReadout = !dispSettings.hideStatusReadout; hubPersistDisplay(false); break;
-    case R::Theme: hubCycleTheme(dir < 0); hubPersistDisplayExpert(); break;
     case R::AmbientHome: g_ambientEnabled = !g_ambientEnabled; prefsSave(); wsClick(); break;
     case R::Rotation: hubRc2OpenRotationPreview(); break;
-    // ---- Clock & schedule ----
+    // ---- Night mode ----
     case R::NightMode: dpSettings.nightModeEnabled = !dpSettings.nightModeEnabled; hubPersistDisplay(true); break;
     case R::NightBrightness:
       dpSettings.nightBrightness = (uint8_t)wsStepList(dpSettings.nightBrightness, kWsLevels, 5, dir);
@@ -1486,74 +1239,6 @@ static void wsRowTap(wsm::RowId id, wsm::Part part) {
       break;
     case R::NightStart: dpSettings.nightStartMin = wnight::step(dpSettings.nightStartMin, dir < 0); hubPersistDisplay(true); break;
     case R::NightEnd: dpSettings.nightEndMin = wnight::step(dpSettings.nightEndMin, dir < 0); hubPersistDisplay(true); break;
-    case R::PongClock: dispSettings.pongClock = !dispSettings.pongClock; hubPersistDisplay(false); break;
-    case R::ClockTimeSize:
-      dispSettings.clockTimeSize = (uint8_t)((dispSettings.clockTimeSize + (dir < 0 ? 3U : 1U)) % 4U);
-      hubPersistDisplay(false);
-      break;
-    case R::ClockDateSize:
-      dispSettings.clockDateSize = (uint8_t)((dispSettings.clockDateSize + (dir < 0 ? 3U : 1U)) % 4U);
-      hubPersistDisplay(false);
-      break;
-    case R::ClockShowDate: dispSettings.hideClockDate = !dispSettings.hideClockDate; hubPersistDisplay(false); break;
-    case R::ClockInfo: dispSettings.showClockInfo = !dispSettings.showClockInfo; hubPersistDisplayExpert(); break;
-    case R::ClockTimeColor: dispSettings.clockTimeColor = hubCycleExpertColor(dispSettings.clockTimeColor, dir < 0); hubPersistDisplayExpert(); break;
-    case R::ClockDateColor: dispSettings.clockDateColor = hubCycleExpertColor(dispSettings.clockDateColor, dir < 0); hubPersistDisplayExpert(); break;
-    // ---- Gauges ----
-    case R::GaugeSelect:
-      g_displayGaugeColorIndex = (uint8_t)((g_displayGaugeColorIndex + (dir < 0 ? 11U : 1U)) % 12U);
-      wsClick();
-      break;
-    case R::GaugeArc: hubSelectedGaugeColors()->arc = hubCycleExpertColor(hubSelectedGaugeColors()->arc, dir < 0); hubPersistDisplayExpert(); break;
-    case R::GaugeLabel: hubSelectedGaugeColors()->label = hubCycleExpertColor(hubSelectedGaugeColors()->label, dir < 0); hubPersistDisplayExpert(); break;
-    case R::GaugeValue: hubSelectedGaugeColors()->value = hubCycleExpertColor(hubSelectedGaugeColors()->value, dir < 0); hubPersistDisplayExpert(); break;
-    case R::NozzleScale: {
-      static const uint16_t kScale[] = {100, 150, 200, 250, 300, 350, 400};
-      dispSettings.nozzleScaleMax = wsStepList(dispSettings.nozzleScaleMax, kScale, 7, dir);
-      hubPersistDisplayExpert();
-      break;
-    }
-    case R::BedScale: {
-      static const uint16_t kScale[] = {40, 60, 80, 100, 120, 150};
-      dispSettings.bedScaleMax = wsStepList(dispSettings.bedScaleMax, kScale, 6, dir);
-      hubPersistDisplayExpert();
-      break;
-    }
-    case R::ChamberScale: {
-      static const uint16_t kScale[] = {30, 40, 50, 60, 80, 100, 120};
-      dispSettings.chamberScaleMax = wsStepList(dispSettings.chamberScaleMax, kScale, 7, dir);
-      hubPersistDisplayExpert();
-      break;
-    }
-    case R::PowerScale: {
-      static const uint16_t kScale[] = {100, 250, 500, 750, 1000, 1500, 2000, 3000, 5000};
-      dispSettings.powerScaleW = wsStepList(dispSettings.powerScaleW, kScale, 9, dir);
-      hubPersistDisplayExpert();
-      break;
-    }
-    case R::Smoothing:
-      dispSettings.gaugeSmoothing = (uint8_t)wsStepClamp(dispSettings.gaugeSmoothing % 4U, dir, 0, 3);
-      hubPersistDisplayExpert();
-      break;
-    case R::WarnAt: {
-      static const uint16_t kWarn[] = {0, 50, 60, 70, 80, 90, 100};
-      dispSettings.warnThresholdPct = (uint8_t)wsStepList(dispSettings.warnThresholdPct, kWarn, 7, dir);
-      hubPersistDisplayExpert();
-      break;
-    }
-    case R::WarnColor: dispSettings.warnColor = hubCycleExpertColor(dispSettings.warnColor, dir < 0); hubPersistDisplayExpert(); break;
-    case R::GaugeDefaults:
-      dispSettings.gaugeSmoothing = 2;
-      dispSettings.warnThresholdPct = 0;
-      dispSettings.warnColor = CLR_RED;
-      hubPersistDisplayExpert();
-      wsToast("Gauge defaults restored");
-      break;
-    case R::Ams8Slot: dispSettings.landscape8Slots = !dispSettings.landscape8Slots; hubPersistDisplayExpert(); break;
-    case R::Ams9Slot: dispSettings.portrait9Slots = !dispSettings.portrait9Slots; hubPersistDisplayExpert(); break;
-    case R::SplitView: rotState.splitEnabled = !rotState.splitEnabled; hubPersistDisplayExpert(); break;
-    case R::SplitForce: rotState.splitForce = !rotState.splitForce; hubPersistDisplayExpert(); break;
-    case R::AmsTrayTypes: dispSettings.amsTrayTypes = !dispSettings.amsTrayTypes; hubPersistDisplayExpert(); break;
     // ---- Sound & Alerts ----
     case R::EventSounds:
       buzzerSettings.enabled = !buzzerSettings.enabled;
@@ -1846,7 +1531,7 @@ static void wsDrawHeader(const wsm::Screen& s, const wsm::PageSpec& p) {
       tft.fillRoundRect(r.x + 3, r.y + 5, r.w - 6, r.h - 10, 9, live ? OS12V_SURFACE2 : OS12V_SURFACE);
       tft.drawRoundRect(r.x + 3, r.y + 5, r.w - 6, r.h - 10, 9, live ? OS12V_LINE : OS12V_SURFACE);
       const int16_t cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-      const uint16_t c = live ? OS12V_ACCENT : OS12V_LINE;
+      const uint16_t c = live ? OS12V_ACCENT : UI_COLOR_FIELD_LINE;  // a switched-off arrow can still be seen
       if (i == 0) tft.fillTriangle(cx - 7, cy + 4, cx + 7, cy + 4, cx, cy - 5, c);
       else tft.fillTriangle(cx - 7, cy - 4, cx + 7, cy - 4, cx, cy + 5, c);
     }
@@ -1918,7 +1603,7 @@ static void wsDrawRowBodyKit(const wsm::Screen& s, wsm::RowKind kind, const char
   uiDrawFit(labelText, label.x, mid, labelW, infoOnly ? FONT_SMALL : FONT_BODY, ML_DATUM,
             (v.enabled && !infoOnly) ? OS12V_TEXT : OS12V_MUTED, bg);
   const uint16_t valueColor = v.enabled ? v.valueColor : OS12V_MUTED;
-  if (kind == wsm::RowKind::Nav || kind == wsm::RowKind::Choice) wsDrawChevronRight(row.right() - 16, mid, v.enabled ? OS12V_MUTED : OS12V_LINE);
+  if (kind == wsm::RowKind::Nav || kind == wsm::RowKind::Choice) wsDrawChevronRight(row.right() - 16, mid, v.enabled ? OS12V_MUTED : UI_COLOR_FIELD_LINE);
   wsm::Rect textSlot = valueSlot;  // where the value text goes
   if (kind == wsm::RowKind::Action && v.meter >= 0 && v.enabled) {  // the live level bar, the words left of it
     wsDrawMeter(valueSlot, mid, (uint8_t)v.meter, bg);
@@ -2070,13 +1755,13 @@ static void wsTileStatus(wsm::PageId id, char* out, size_t len, int16_t maxW, ui
           snprintf(out, len, "Installing %u%%", (unsigned)u.progressPercent);
         color = OS12V_ACCENT;
       } else if (wsUpdateInstallable(u)) {
-        snprintf(out, len, "LocalAI Terminal %s · update ready", WORKSHOP_OS_RELEASE_VERSION);
+        snprintf(out, len, "%s · update ready", WORKSHOP_OS_RELEASE_VERSION);
         color = OS12V_GREEN;
       } else if (u.phase == U::Failed) {
         strlcpy(out, "Last update check failed", len);
         color = OS12V_AMBER;
       } else {
-        snprintf(out, len, "LocalAI Terminal %s", WORKSHOP_OS_RELEASE_VERSION);
+        snprintf(out, len, "Version %s", WORKSHOP_OS_RELEASE_VERSION);
       }
       break;
     }
@@ -2402,30 +2087,37 @@ static bool wsMoreShowPage(const char* name) {
              !strcmp(name, "system-network-review")) id = wsm::PageId::Network;
     else if (!strcmp(name, "hardware-power") || !strcmp(name, "hardware-cooldown")) id = wsm::PageId::PrinterPower;
     else if (!strcmp(name, "display") || !strcmp(name, "display-quick") || !strcmp(name, "display-behavior") ||
-             !strcmp(name, "display-visual") || !strcmp(name, "display-theme") || !strcmp(name, "display-extras")) id = wsm::PageId::Display;
-    else if (!strcmp(name, "display-schedule")) id = wsm::PageId::ClockSchedule;
-    else if (!strcmp(name, "display-gauge-colors") || !strcmp(name, "display-gauge-scales") ||
-             !strcmp(name, "display-gauge-behavior") || !strcmp(name, "display-layout")) id = wsm::PageId::Gauges;
+             !strcmp(name, "display-visual") || !strcmp(name, "display-theme") || !strcmp(name, "display-extras") ||
+             !strcmp(name, "display-gauges") || !strcmp(name, "display-gauge-colors") || !strcmp(name, "display-gauge-scales") ||
+             !strcmp(name, "display-gauge-behavior") || !strcmp(name, "display-layout")) id = wsm::PageId::Display;
+    else if (!strcmp(name, "display-schedule")) id = wsm::PageId::Night;
     else if (!strcmp(name, "display-signals") || !strcmp(name, "display-glow") ||
              !strcmp(name, "hardware-error")) id = wsm::PageId::Alerts;
     else if (!strcmp(name, "hardware-finish")) id = wsm::PageId::StatusLight;
-    else if (!strcmp(name, "media") || !strcmp(name, "media-lab") || !strcmp(name, "hardware-sound")) id = wsm::PageId::SoundAlerts;
+    else if (!strcmp(name, "media") || !strcmp(name, "hardware-sound")) id = wsm::PageId::SoundAlerts;
+    else if (!strcmp(name, "media-lab")) id = wsm::PageId::DeviceHealth;
     else if (!strcmp(name, "tools") || !strcmp(name, "custom")) id = wsm::PageId::Root;
     else if (!strcmp(name, "system-time-locale")) id = wsm::PageId::TimeLocale;
     else return false;
   }
   if (!wsPageLive(id)) return false;
   wsOpen(id);
-  // 12.3.6: "media" and "media-lab" (the media acceptance views) open Sound &
-  // Alerts on its Speaker test, Microphone and Recorder rows; at the top of
-  // the page those rows are below the fold.
-  if (!strcmp(name, "media") || !strcmp(name, "media-lab"))
-    g_wsScroll = wsm::scrollToRow(wsScreen(), wsm::PageId::SoundAlerts, wsm::RowId::SpeakerTest);
+  // 12.3.6: "media" and "media-lab" (the media acceptance views) open on the
+  // rows they test, which are below the fold: the Speaker test on Sound &
+  // Alerts; the Microphone and Recorder on Device health.
+  if (!strcmp(name, "media")) g_wsScroll = wsm::scrollToRow(wsScreen(), wsm::PageId::SoundAlerts, wsm::RowId::SpeakerTest);
+  else if (!strcmp(name, "media-lab")) g_wsScroll = wsm::scrollToRow(wsScreen(), wsm::PageId::DeviceHealth, wsm::RowId::MicTest);
   return true;
 }
 
 // Called every loop (smartHubService): drives the live microphone meter.
 static void wsMoreService() {
+  static uint32_t seenFrames = 0;
+  const uint32_t frames = workshop_x2d_frames_shown ? workshop_x2d_frames_shown() : 0;
+  if (frames != seenFrames) {
+    seenFrames = frames;
+    if (frames) g_wsPictureAt = millis() | 1U;
+  }
   if (getScreenState() == SCREEN_HUB_MORE && g_wsPage == wsm::PageId::VideoTest) {
     // The first frame turns "Waiting for picture" into Playing: redraw the control row when it no longer matches what the
     // row last showed (not what this function last saw: a frame that lands between the first draw and the first look
@@ -2438,14 +2130,14 @@ static void wsMoreService() {
   const uint32_t samples = buzzerBackendMicSampleCount();
   if (samples != g_wsMicSeenSamples) {
     // A sample was taken (the Test button or /os12/media/microphone-sample):
-    // show it live on Sound & Alerts.
+    // show it live on Device health.
     g_wsMicSeenSamples = samples;
-    if (getScreenState() == SCREEN_HUB_MORE && g_wsPage == wsm::PageId::SoundAlerts && !wsMicLive()) wsMicLiveStart();
+    if (getScreenState() == SCREEN_HUB_MORE && g_wsPage == wsm::PageId::DeviceHealth && !wsMicLive()) wsMicLiveStart();
     else if (wsMicLive()) g_wsMicLiveUntilMs = millis() + kWsMicLiveMs;
   }
   if (!g_wsMicLiveUntilMs) return;
   if (!wsMicLive()) { g_wsMicLiveUntilMs = 0; g_dirty = true; return; }
-  if (getScreenState() != SCREEN_HUB_MORE || g_wsPage != wsm::PageId::SoundAlerts) return;
+  if (getScreenState() != SCREEN_HUB_MORE || g_wsPage != wsm::PageId::DeviceHealth) return;
   const unsigned long now = millis();
   if (g_wsMicLastPollMs && now - g_wsMicLastPollMs < kWsMicPollMs) return;
   g_wsMicLastPollMs = now;

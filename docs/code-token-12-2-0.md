@@ -94,5 +94,5 @@ Install the exact CI artifact for this head (signed-in OTA, as for 12.1.x). Then
 6. **Match.** Compare the code from the route with the one on the display (they match, without the space). Restart the display: the old code and `bootId` change on the next read.
 7. **One scope each.** The status token still reads `/api/status/lite` and gets 401 from `/api/portal-code`; the code key gets 401 from `/api/status/lite`.
 8. **Revoke and replace.** **Revoke**, then confirm the old key gets 401 and the row says *Not set up*. Create again and confirm the previous key gets 401 once the new one is allowed.
-9. **Video test.** Start Sound & Alerts → Video test, then Create from the portal: the video stops and the prompt is drawn cleanly.
+9. **Video test.** Start Updates & About → Video test, then Create from the portal: the video stops and the prompt is drawn cleanly.
 10. Other More pages and touch elsewhere behave normally once the prompt is gone.

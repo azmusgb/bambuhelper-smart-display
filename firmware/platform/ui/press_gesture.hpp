@@ -21,6 +21,9 @@
 // - PromptArm: an approval prompt's Allow and Cancel answer only a press that
 //   went down on that button at least kPromptArmMs after the prompt was first
 //   drawn, and was released on it.
+// - DragScroll (31 Dec 2026): a list moves with a finger that slides up or down
+//   on it, a whole row at a time. Once a press is a drag it stays one: its
+//   release taps nothing.
 
 #include <cstdint>
 
@@ -97,6 +100,55 @@ private:
     std::uint32_t downMs_{0};
     std::uint8_t screen_{0};
     Box target_{0, 0, 0, 0};
+};
+
+// Half a row: less is a finger that wobbles on a button, and still a tap.
+constexpr int kDragStartPx = 28;
+
+class DragScroll {
+public:
+    // A press went down. `onList`: on a list, with nothing over it, and not on a control that is held (Stop). `first` is
+    // the first row shown, `last` the furthest it scrolls to, `rowPx` the height of a row with its gap.
+    void down(int x, int y, bool onList, int rowPx, int first, int last) {
+        on_ = onList && last > 0 && rowPx > 0;
+        dragging_ = false;
+        x_ = x;
+        y_ = y;
+        rowPx_ = rowPx;
+        first_ = row_ = first;
+        last_ = last;
+    }
+
+    void end() { on_ = dragging_ = false; }
+
+    bool dragging() const { return dragging_; }
+
+    // The finger moved. True when the list goes to another first row, in `row`.
+    bool move(int x, int y, int& row) {
+        if (!on_) return false;
+        const int up = y_ - y, side = x > x_ ? x - x_ : x_ - x, far = up < 0 ? -up : up;
+        if (!dragging_) {
+            if (far < kDragStartPx || far <= side) return false;
+            dragging_ = true;
+        }
+        const int rows = (far + rowPx_ / 2) / rowPx_;
+        int to = up < 0 ? first_ - rows : first_ + rows;
+        if (to < 0) to = 0;
+        if (to > last_) to = last_;
+        if (to == row_) return false;
+        row_ = row = to;
+        return true;
+    }
+
+private:
+    bool on_{false};
+    bool dragging_{false};
+    int x_{0};
+    int y_{0};
+    int rowPx_{0};
+    int first_{0};
+    int last_{0};
+    int row_{0};
 };
 
 // Taps are ignored for this long after a prompt first appears.
