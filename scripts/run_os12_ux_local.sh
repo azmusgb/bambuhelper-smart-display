@@ -101,6 +101,11 @@ python3 "$ROOT/scripts/validate_os12_rapid_reset.py" --repo "$BUILD"
 python3 "$ROOT/apply_workshop_os12_settings_space.py" --repo "$BUILD" --apply
 python3 "$ROOT/scripts/validate_os12_settings_space.py" --repo "$BUILD"
 
+# An update's fall-back stays armed until the new build has run, so one that
+# keeps crashing is undone, for the web page's update and the display's own.
+python3 "$ROOT/apply_workshop_os12_update_fallback.py" --repo "$BUILD" --apply
+python3 "$ROOT/scripts/validate_os12_update_fallback.py" --repo "$BUILD"
+
 # 12.2.0: a second device-issued key, scoped to GET /api/portal-code only, so
 # Local AI can show the Local Portal sign-in code. Before the More overhaul,
 # which draws its touchscreen row and reads its prompt.
