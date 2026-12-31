@@ -107,7 +107,7 @@ static void checkNeedsAndLab() {
       ok = ok && g.n[i].tone == Tone::Bad;
     }
     CHECK(ok, "needs_utf8_cut: every field fits and is whole UTF-8");
-    CHECK(strlen(g.n[0].title) == 26 && strlen(g.n[0].detail) == 108, "needs_utf8_cut: as many whole characters as fit");
+    CHECK(strlen(g.n[0].title) == 42 && strlen(g.n[0].detail) == 108, "needs_utf8_cut: as many whole characters as fit");
     bool tail = true;
     for (size_t i = 0; i < sizeof(g.tail); ++i) tail = tail && g.tail[i] == 0xA5;
     CHECK(tail, "needs_utf8_cut: nothing written past the list");
@@ -226,12 +226,17 @@ static void checkHomeTop() {
 // this display has just disproved is left out here, and nowhere else; every other warning opens a sheet that says it in
 // full, with the button that does something about it.
 static void checkWarnings() {
-  const char* cam = "pi:No picture from the printer camera";
-  Need n[3] = {need(cam, Tone::Warning, "No picture from the pri\xE2\x80\xA6"), need("pi:source:hms:0300-0200", Tone::Bad, "Nozzle clogged"),
+  // The sheet that says a warning in full needs its whole title: 26 characters here, up to 40 from Pi Hub.
+  const Need blind = need("pi:Failure detection", Tone::Attention, "Failure detection is blind");
+  CHECK(!strcmp(blind.title, "Failure detection is blind"), "a warning's title is kept whole");
+  const char* longest = "A warning whose title is forty letters..";
+  CHECK(strlen(longest) == 40 && !strcmp(need("pi:x", Tone::Warning, longest).title, longest), "up to 40 characters");
+  const char* cam = "pi:Printer camera";  // as Pi Hub sends it: "pi:" and the record's name (hub/needs.py, _hub_item)
+  Need n[3] = {need(cam, Tone::Warning, "Printer camera"), need("pi:source:hms:0300-0200", Tone::Bad, "Nozzle clogged"),
                need("pi:lab:print-lab:E-021", Tone::Attention, "E-021: Judge the print")};
   setNeed(n[0], cam, Tone::Warning, n[0].title, "Neither camera bridge has a picture.", "Pi Hub");
-  CHECK(isCameraNeed(n[0].id) && isCameraNeed(cam) && !isCameraNeed(n[1].id) && !isCameraNeed("pi:No picture") && !isCameraNeed(nullptr),
-        "the camera's warning, by its id as this display keeps it (cut to 31 characters)");
+  CHECK(isCameraNeed(n[0].id) && isCameraNeed(cam) && !isCameraNeed(n[1].id) && !isCameraNeed("pi:Printer") && !isCameraNeed("pi:Printer camera 2") && !isCameraNeed(nullptr),
+        "the camera's warning, by its id");
 
   HomeTop t;
   homeTop(n, 3, true, nullptr, 0, nullptr, 3, t);
@@ -263,6 +268,8 @@ static void checkWarnings() {
   CHECK(pictureFresh(500, 0xFFFFFF00UL), "over the clock's wrap");
 
   CHECK(needGo(n[0].id) == NeedGo::Camera && needGo(n[1].id) == NeedGo::Printer, "camera and printer errors have a page here");
+  CHECK(needGo("pi:Failure detection") == NeedGo::Camera && !isCameraNeed("pi:Failure detection"),
+        "nothing watches the print: the camera is one tap away, and a picture here doesn't make it untrue");
   CHECK(needGo("pi:The printer is paused") == NeedGo::None && needGo("localai:x") == NeedGo::None && needGo("") == NeedGo::None && needGo(nullptr) == NeedGo::None,
         "nothing is offered for a warning this display can do nothing about");
 

@@ -2595,6 +2595,17 @@ static void wtDrawWorkshop(bool full) {
 // Touch
 // ---------------------------------------------------------------------------
 
+// /hub/show warning: the first warning's sheet, on Home. A leaf: its rows stay out of the caller's frame.
+static __attribute__((noinline)) bool wtWarnShow() {
+  WtHomeRow rows[2];
+  uint8_t others = 0;
+  if (!wtHomeRows(rows, others, nullptr, 0) || strcmp(rows[0].c.kind, "needs") != 0) return false;
+  setPage(SCREEN_HUB_HOME);  // (closes whatever sheet was up)
+  g_ambientActive = false;
+  wtWarnOpen(rows[0].c);
+  return true;
+}
+
 // /hub/show printer, printer-ams and printer-control: Printer with that
 // segment selected (the capture scripts open each one by id).
 static bool wtShowPrinterView(const char* name) {
@@ -2626,6 +2637,8 @@ static bool wtShowPrinterView(const char* name) {
   // "printer-camera" opens Printer > Camera, so capture and acceptance
   // scripts can reach it without a touch (it is a page, not a /hub/views id).
   if (name && strcmp(name, "printer-camera") == 0) { wsOpenCamera(1); return true; }
+  // "warning" opens the first warning's sheet on Home, so captures can check it without a touch; refused with none.
+  if (name && strcmp(name, "warning") == 0) return wtWarnShow();
   // "calm" opens the calm idle screen (when it is turned on), so captures can check it without waiting for idle.
   if (name && strcmp(name, "calm") == 0) {
     if (!g_ambientEnabled) return false;

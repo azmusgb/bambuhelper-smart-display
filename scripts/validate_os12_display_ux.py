@@ -83,6 +83,16 @@ def main() -> int:
     # The words are the drawing's own, in the text colour; kept as an error they were amber (seen on the WS350, 31 Dec 2026).
     if hub.count('"Nothing to judge right now."') != 1:
         raise ValidationError("nothing to judge is not an error")
+    # A row's label and words share the row by what the label needs, so neither is cut while there is room beside it.
+    body = block(hub, "static void wsDrawRowBodyKit(const wsm::Screen& s, wsm::RowKind kind, const char* labelText, const WsRowView& v,")
+    need(body, "wsm::splitRow(label, valueSlot, tft.textWidth(labelText))", "a row's words get the room its label leaves")
+    # /hub/show warning opens the first warning's sheet, so a capture can check it without a finger on the glass.
+    view = block(hub, "static bool wtShowPrinterView(const char* name)")
+    need(view, 'if (name && strcmp(name, "warning") == 0) return wtWarnShow();', "/hub/show warning")
+    show = block(hub, "static __attribute__((noinline)) bool wtWarnShow()")
+    need(show, 'if (!wtHomeRows(rows, others, nullptr, 0) || strcmp(rows[0].c.kind, "needs") != 0) return false;', "only a real warning, never an empty sheet")
+    if show.index("setPage(SCREEN_HUB_HOME);") > show.index("wtWarnOpen(rows[0].c);"):
+        raise ValidationError("going Home closes the sheet, so it opens after that")
     print("PASS: lists drag without tapping (never from Stop, a sheet or a prompt), and a printer error ends on Home; settings list only what these screens use")
     return 0
 

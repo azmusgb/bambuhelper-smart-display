@@ -555,9 +555,32 @@ inline Rect valueRect(Screen s, const Rect& row, RowKind kind) {
   if (kind == RowKind::Toggle) right = partDrawRect(s, row, kind, Part::Whole).x - kKitSwitchWord;
   if (kind == RowKind::Action) right = partDrawRect(s, row, kind, Part::Whole).x - 8;
   if (kind == RowKind::Action2) right = partDrawRect(s, row, kind, Part::ActionA).x - 8;
-  // Two buttons leave little room on the wide screen, and that row's label is short.
-  const int left = row.x + 12 + (kind == RowKind::Action2 && s.landscape() ? 92 : labelShare);
+  const int left = row.x + 12 + labelShare;
   return makeRect(left, row.y, right - left, row.h);
+}
+
+// How a row that has words shares its room, once the label is measured (`labelNeed`, px): the label as wide as it needs,
+// the words the rest. A label wider than the usual column may take up to three fifths. `label` and `value` are the
+// row's labelRect and valueRect; the words still end where valueRect does, so no control moves.
+struct RowSplit {
+  int labelW;
+  Rect value;
+};
+inline RowSplit splitRow(const Rect& label, const Rect& value, int labelNeed) {
+  const int gap = 12, room = value.right() - label.x;
+  int column = value.x - 8 - label.x;
+  if (column > label.w) column = label.w;
+  int w = labelNeed;
+  if (w > column) {
+    const int most = room * 3 / 5 > column ? room * 3 / 5 : column;
+    if (w > most) w = most;
+  }
+  if (w > label.w) w = label.w;
+  const int left = label.x + w + gap;
+  RowSplit r;
+  r.labelW = w;
+  r.value = makeRect(left < value.right() ? left : value.right(), value.y, left < value.right() ? value.right() - left : 0, value.h);
+  return r;
 }
 
 // ---------------------------------------------------------------------------

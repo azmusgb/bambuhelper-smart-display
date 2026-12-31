@@ -20,7 +20,7 @@ static const uint32_t kPollMs = 60000UL;           // one request a minute while
 static const uint32_t kMaxBackoffMs = 600000UL;     // 10 minutes when it doesn't (Local AI down, PC off)
 static const uint32_t kFreshMs = 600000UL;          // cards older than this are not shown
 static const uint32_t kRotateMs = 8000UL;           // one card at a time, 8 s each
-static const size_t kTitleLen = 28;                 // Local AI cuts titles to 24 characters (UTF-8 can be longer)
+static const size_t kTitleLen = 44;                 // a warning's title from Pi Hub, up to 40 characters; other titles up to 24
 static const size_t kTextLen = 112;                 // and lines to 90
 
 enum class Tone : uint8_t { Info = 0, Ok, Attention, Warning, Busy, Bad };  // Bad: 26 Oct 2026, Pi Hub's needs
@@ -227,11 +227,12 @@ inline int8_t homeSummaryIndex(const Card* cards, uint8_t n, uint8_t& others) {
 // of which at most six are sent) makes "+N more" count the items not sent too; 0 when the feed didn't say.
 //
 // 31 Dec 2026: `pictureHere`: this display had a picture from the printer camera itself a short while ago, so Pi Hub's
-// "No picture from the printer camera" is left out here too, and not counted. By id, as this display keeps it (31
-// characters); the title is cut in the feed and isn't an identity.
-static const char kCameraNeedId[] = "pi:No picture from the printer";
+// "Printer camera" warning is left out here too, and not counted. By the id Pi Hub gives it: "pi:" and the record's name
+// (hub/needs.py, _hub_item; its tests/test_display_feed.py has the same id).
+static const char kCameraNeedId[] = "pi:Printer camera";
+static const char kWatcherNeedId[] = "pi:Failure detection";  // nothing watches the print: the camera isn't reaching Bambuddy
 static const uint32_t kPictureFreshMs = 30UL * 60UL * 1000UL;
-inline bool isCameraNeed(const char* id) { return id && !strncmp(id, kCameraNeedId, sizeof(kCameraNeedId) - 1); }
+inline bool isCameraNeed(const char* id) { return id && !strcmp(id, kCameraNeedId); }
 // `lastAt` is the millis() of the last picture drawn, 0 for none since the start.
 inline bool pictureFresh(uint32_t now, uint32_t lastAt) { return lastAt && (uint32_t)(now - lastAt) < kPictureFreshMs; }
 
@@ -239,7 +240,7 @@ inline bool pictureFresh(uint32_t now, uint32_t lastAt) { return lastAt && (uint
 // anything else the sheet only says it in full.
 enum class NeedGo : uint8_t { None = 0, Camera, Printer };
 inline NeedGo needGo(const char* id) {
-  if (isCameraNeed(id)) return NeedGo::Camera;
+  if (isCameraNeed(id) || (id && !strcmp(id, kWatcherNeedId))) return NeedGo::Camera;
   return id && !strncmp(id, "pi:source:hms:", 14) ? NeedGo::Printer : NeedGo::None;
 }
 
@@ -305,7 +306,7 @@ inline void homeTop(const Need* needs, uint8_t nn, bool needsPresent, const Card
     if (!t.fromNeeds) { c = cards[idx[k]]; t.card[k] = idx[k]; continue; }
     const Need& n = needs[idx[k]];
     copyUtf8(c.kind, sizeof(c.kind), "needs");
-    copyUtf8(c.title, sizeof(c.title), isCameraNeed(n.id) ? "No camera picture" : n.title);  // the feed cuts its own to 24
+    copyUtf8(c.title, sizeof(c.title), isCameraNeed(n.id) ? "No camera picture" : n.title);
     copyUtf8(c.text, sizeof(c.text), n.detail);
     copyUtf8(c.id, sizeof(c.id), n.id);
     c.tone = n.tone;
