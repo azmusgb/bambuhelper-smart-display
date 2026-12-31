@@ -89,6 +89,26 @@ def main() -> int:
     # Home's finished card has one line for the job while a tap clears the plate: the time was cut off after a long name.
     card = block(hub, "static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPrint& w)")
     need(card, 'snprintf(finished, sizeof(finished), "Finished at %s", at);', "Home says when the print finished, whatever the job's name")
+    # The calm screen comes on by itself (its switch did nothing: only the retired screens' timeouts started it), only on a quiet
+    # Home, and gives way when something starts. One that was asked for (/hub/show calm) stays.
+    calm = block(hub, "static void wtCalmService(const WtPrint& w)")
+    for part, why in (("wtHomeIdle(w) && !wtHomeIdleForced()", "no print, problem or recent finish"),
+                      ("!workshopTimerActive() && !g_workshopTimerDone", "no timer"),
+                      ("!g_wtWarn.shown && !wtl::clearShown(g_wtClear) && !wtBannerShown()", "nothing open over Home"),
+                      ("wtl::calmDue(millis(), g_wtCalmSince, quiet)", "the tested wait"),
+                      ("if (g_ambientEnabled && due && !g_ambientActive)", "only with its switch on"),
+                      ("else if (!quiet && g_ambientActive && !g_wtCalmAsked)", "it gives way when something starts, unless it was asked for")):
+        need(calm, part, f"calm idle: {why}")
+    before(block(hub, "static void wtDrawHome(bool full)"), "wtCalmService(w);", "if (wtCalmShown())", "Home decides before it draws")
+    need(block(hub, "static void wtClearLeft()"), "wtCalmLeft();", "a page change starts the wait again")
+    before(down, "g_wtCalmSince = millis();", "if (!g_cfg.enabled", "and so does every touch")
+    need(block(hub, "static bool wtHomeTouch(int16_t x, int16_t y)"),
+         "{ g_ambientActive = false; wtCalmLeft(); g_dirty = true; wtJudgeNoteWake(); }", "a wake tap never brings the calm screen straight back")
+    # An opened warning says all of it: the sheet's words come from the feed by the warning's id, not from Home's short row.
+    warn = block(hub, "static void wtWarnOpen(const workshop::localai::Card& c)")
+    need(warn, "workshopLocalAiFeedNeedDetail(c.id, g_wtWarn.words, sizeof(g_wtWarn.words));", "the warning's whole words")
+    need(block(hub, "static __attribute__((noinline)) void wtDrawWarn(const wsm::Screen& s)"),
+         'g_wtWarn.words[0] ? g_wtWarn.words : c.text[0] ? c.text : "Pi Hub didn\'t say more."', "or the card's own")
     # /hub/show warning opens the first warning's sheet, so a capture can check it without a finger on the glass.
     view = block(hub, "static bool wtShowPrinterView(const char* name)")
     need(view, 'if (name && strcmp(name, "warning") == 0) return wtWarnShow();', "/hub/show warning")

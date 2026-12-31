@@ -689,8 +689,14 @@ struct WtWarn {
   bool shown;
   uint32_t atMs;
   workshop::localai::Card c;
+  char words[workshop::localai::kDetailLen];  // all of them: the card's text is Home's short row
 };
 static WtWarn g_wtWarn{};
+
+// 31 Dec 2026: the calm screen's wait (wtCalmService).
+static uint32_t g_wtCalmSince = 0;     // the last touch, page change or moment something was going on
+static bool g_wtCalmAsked = false;     // opened by /hub/show calm: it stays until a tap or a page change
+static void wtCalmLeft() { g_wtCalmSince = millis(); g_wtCalmAsked = false; }
 
 // ---- Clear plate ----
 
@@ -711,6 +717,7 @@ static void wtClearService() {
 }
 
 static void wtClearLeft() {  // setPage: any navigation closes the question, and the warning sheet
+  wtCalmLeft();
   if (g_wtWarn.shown) { g_wtWarn.shown = false; g_dirty = true; }
   if (!wtl::clearShown(g_wtClear)) return;
   wtl::clearLeave(g_wtClear);
@@ -747,6 +754,7 @@ static void wtOpenPrinter();
 
 static void wtWarnOpen(const workshop::localai::Card& c) {
   g_wtWarn.c = c;
+  workshopLocalAiFeedNeedDetail(c.id, g_wtWarn.words, sizeof(g_wtWarn.words));
   g_wtWarn.atMs = millis();
   g_wtWarn.shown = true;
   g_dirty = true;
@@ -767,8 +775,8 @@ static __attribute__((noinline)) void wtDrawWarn(const wsm::Screen& s) {
   hubV1125Card(wsHub(card), wtAiToneColor(c.tone), true);
   const int16_t x = (int16_t)(card.x + 16), w = (int16_t)(card.w - 32);
   uiDrawFit(c.title, x, (int16_t)(card.y + 14), w, FONT_BODY, TL_DATUM, OS12V_TEXT, OS12V_SURFACE2);
-  wsDrawWrapped(c.text[0] ? c.text : "Pi Hub didn't say more.", x, (int16_t)(card.y + wtl::kPromptTextY), w, wtl::kPromptLineH,
-                wtl::kPromptLines, FONT_BODY, OS12V_MUTED, OS12V_SURFACE2);
+  wsDrawWrapped(g_wtWarn.words[0] ? g_wtWarn.words : c.text[0] ? c.text : "Pi Hub didn't say more.", x,
+                (int16_t)(card.y + wtl::kPromptTextY), w, wtl::kPromptLineH, wtl::kPromptLines, FONT_BODY, OS12V_MUTED, OS12V_SURFACE2);
   if (go == workshop::localai::NeedGo::None) {
     hubV1125Action(wsHub(wtl::promptCloseRect(s)), "Close", OS12V_ACCENT, true, false);
     return;
@@ -1585,12 +1593,29 @@ static uint32_t g_wtBootPreviewAt = 0;
 // scrolls on a smaller one).
 static uint8_t g_wtHomeScroll = 0;
 
+// 31 Dec 2026: the calm screen comes on by itself again. Only the retired gauge screens' timeouts started it, so its switch
+// did nothing. It gives way when something starts; one asked for (/hub/show calm) stays until a tap.
+static void wtCalmService(const WtPrint& w) {
+  const bool quiet = wtHomeIdle(w) && !wtHomeIdleForced() && !workshopTimerActive() && !g_workshopTimerDone &&
+                     !g_wtWarn.shown && !wtl::clearShown(g_wtClear) && !wtBannerShown();
+  const bool due = wtl::calmDue(millis(), g_wtCalmSince, quiet);
+  if (g_ambientEnabled && due && !g_ambientActive) {
+    g_ambientActive = true;
+    g_wtCalmAsked = false;
+    g_dirty = true;
+  } else if (!quiet && g_ambientActive && !g_wtCalmAsked) {
+    g_ambientActive = false;
+    g_dirty = true;
+  }
+}
+
 static void wtDrawHome(bool full) {
   (void)full;
   wtPollMessage();  // 12.6: a message from Local AI wakes the calm screen
   if (g_wtBootPreview && millis() - g_wtBootPreviewAt > 15000UL) g_wtBootPreview = 0;
   if (g_wtBootPreview) { bootSplashPreview(tft, (uint8_t)(g_wtBootPreview - 1)); hubMarkFrameDirty(); g_dirty = false; return; }
   const WtPrint w = wtPrint();
+  wtCalmService(w);
   if (wtCalmShown()) { wtDrawCalm(w); return; }
   if (wtJudgeAutoOpen()) { g_dirty = true; return; }  // 26 Oct 2026: once per judge card, after a wake tap
   if (wtHomeIdle(w)) { wtDrawHomeIdle(w); return; }
@@ -2646,7 +2671,7 @@ static bool wtShowPrinterView(const char* name) {
   if (name && strcmp(name, "calm") == 0) {
     if (!g_ambientEnabled) return false;
     setPage(SCREEN_HUB_HOME);
-    g_ambientActive = true;
+    g_ambientActive = g_wtCalmAsked = true;
     g_dirty = true;
     return true;
   }
@@ -2715,7 +2740,7 @@ static bool wtHomeTouch(int16_t x, int16_t y) {
   // one wake target, and the tap that wakes it ends here (it never reaches
   // the Home card, the Filament row or a tab).
   if (wtCalmShown()) {
-    if (wtl::calmHitTest(s, x, y).kind == wtl::HitKind::Wake) { g_ambientActive = false; g_dirty = true; wtJudgeNoteWake(); }
+    if (wtl::calmHitTest(s, x, y).kind == wtl::HitKind::Wake) { g_ambientActive = false; wtCalmLeft(); g_dirty = true; wtJudgeNoteWake(); }
     return true;
   }
   if (g_wtBootPreview) { g_wtBootPreview = 0; g_dirty = true; return true; }  // a tap ends the splash preview
