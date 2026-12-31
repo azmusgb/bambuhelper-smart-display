@@ -193,6 +193,13 @@ void checkRow(Screen s, PageId id, uint8_t scroll, uint8_t r, const Rect& row, c
   if (spec.kind != RowKind::Stepper && spec.kind != RowKind::Action2) {
     check(valueRect(s, row, spec.kind).w > 40 || spec.kind == RowKind::Action, "value slot has room", where);
   }
+  if (spec.kind == RowKind::Action2 && s.landscape()) {
+    // 31 Dec 2026: the Recorder's "Up to 5 s" showed as "Up..." on the WS350: 37 px were left of its two buttons.
+    const Rect value = valueRect(s, row, spec.kind);
+    check(value.w >= 120, "words beside two buttons have room", where, value.w);
+    check(value.x - 8 - labelRect(s, row, spec.kind).x >= 80, "and so has the label", where, value.x);
+    check(value.right() <= partDrawRect(s, row, spec.kind, Part::ActionA).x - 8, "clear of the first button", where);
+  }
   if (spec.kind == RowKind::Toggle) {
     // 12.2.1: the only thing between a toggle's label and its switch is the
     // optional value text, and an empty value draws nothing (12.2.0 drew an

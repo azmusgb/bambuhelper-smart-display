@@ -80,6 +80,9 @@ def main() -> int:
     need(tile, 'snprintf(out, len, "Version %s", WORKSHOP_OS_RELEASE_VERSION);', "the version is readable on the Updates tile")
     judge = block(hub, "static __attribute__((noinline)) void wtDrawJudge(const wsm::Screen& s)")
     need(judge, "if (L.hasLater) ::ui::Button::draw(canvas, ::ui::Rect{L.later.x,", "no Later button with nothing to judge")
+    # The words are the drawing's own, in the text colour; kept as an error they were amber (seen on the WS350, 31 Dec 2026).
+    if hub.count('"Nothing to judge right now."') != 1:
+        raise ValidationError("nothing to judge is not an error")
     print("PASS: lists drag without tapping (never from Stop, a sheet or a prompt), and a printer error ends on Home; settings list only what these screens use")
     return 0
 

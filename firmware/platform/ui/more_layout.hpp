@@ -555,7 +555,8 @@ inline Rect valueRect(Screen s, const Rect& row, RowKind kind) {
   if (kind == RowKind::Toggle) right = partDrawRect(s, row, kind, Part::Whole).x - kKitSwitchWord;
   if (kind == RowKind::Action) right = partDrawRect(s, row, kind, Part::Whole).x - 8;
   if (kind == RowKind::Action2) right = partDrawRect(s, row, kind, Part::ActionA).x - 8;
-  const int left = row.x + 12 + labelShare;
+  // Two buttons leave little room on the wide screen, and that row's label is short.
+  const int left = row.x + 12 + (kind == RowKind::Action2 && s.landscape() ? 92 : labelShare);
   return makeRect(left, row.y, right - left, row.h);
 }
 

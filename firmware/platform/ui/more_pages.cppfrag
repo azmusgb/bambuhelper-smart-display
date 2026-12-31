@@ -1598,7 +1598,7 @@ static void wsDrawRowBodyKit(const wsm::Screen& s, wsm::RowKind kind, const char
   if (kind == wsm::RowKind::Toggle && v.enabled && wkit::repeatsSwitchWord(value)) value = "";  // the Switch says On or Off itself
   const bool infoOnly = kind == wsm::RowKind::Info && !value[0];
   int16_t labelW = label.w;
-  if (value[0] && kind != wsm::RowKind::Stepper && kind != wsm::RowKind::Action2 && valueSlot.x - 8 - label.x < labelW)
+  if (value[0] && kind != wsm::RowKind::Stepper && valueSlot.x - 8 - label.x < labelW)
     labelW = valueSlot.x - 8 - label.x;
   uiDrawFit(labelText, label.x, mid, labelW, infoOnly ? FONT_SMALL : FONT_BODY, ML_DATUM,
             (v.enabled && !infoOnly) ? OS12V_TEXT : OS12V_MUTED, bg);
