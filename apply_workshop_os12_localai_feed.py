@@ -66,6 +66,7 @@ static void sendWorkshopLocalAiStatus(int httpCode = 200) {
   // (-1 not said, 0 away, 1 there).
   doc["backend"] = workshop::localai::backendId(st.backend);
   doc["aiAvailable"] = st.aiAvailable;
+  doc["clockFrom"] = workshop::localai::clockFromName(st.clockFrom);  // "internet", "server" (this service) or "none"
   doc["nvsFreeEntries"] = (unsigned)workshopLocalAiFeedNvsFreeEntries();
   JsonArray cards = doc["cards"].to<JsonArray>();
   workshop::localai::Card card;

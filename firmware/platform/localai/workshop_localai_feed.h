@@ -48,6 +48,7 @@ struct WorkshopLocalAiFeedStatus {
     bool needsFromPi{false};
     workshop::localai::Backend backend{workshop::localai::Backend::LocalAi};
     std::int8_t aiAvailable{-1};
+    workshop::localai::ClockFrom clockFrom{workshop::localai::ClockFrom::None};  // 31 Dec 2026: what set the clock
     char status[96]{};
 };
 

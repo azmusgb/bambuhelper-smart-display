@@ -78,6 +78,13 @@ def validate(repo: Path) -> None:
     forbid(status, "workshopLocalAiFeedSnapshot()", "the status route never copies the whole feed snapshot")
     need(status, "const WorkshopLocalAiFeedStatus st = workshopLocalAiFeedStatus();", "the status route reads the small status")
     need(status, "workshopLocalAiFeedCard(i, &card)", "the status route reads one card at a time")
+    # 31 Dec 2026: the clock takes the server's Date header until internet time arrives, and says which one set it.
+    need(status, 'doc["clockFrom"]', "the status route says what set the clock")
+    opened = block(feed, "bool openRequestTo(")
+    if not 0 <= opened.find("client.connect(ip, 443, name, ca") < opened.find("settimeofday("):
+        raise ValidationError("the clock may only be set from an answer whose certificate was checked")
+    need(opened, "lai::takeServerTime((std::uint32_t)time(nullptr), server, g_clockFrom)", "the server's time is only a fallback")
+    need(block(feed, "void workshopLocalAiFeedBegin()"), "g_clockFrom = lai::ClockFrom::Internet;", "internet time takes over")
     for field in ('doc["busy"] = st.busy;', 'doc["failures"] = st.failures;'):
         need(status, field, "the status JSON keeps its fields")
     status_fn = block(feed, "WorkshopLocalAiFeedStatus workshopLocalAiFeedStatus() {")

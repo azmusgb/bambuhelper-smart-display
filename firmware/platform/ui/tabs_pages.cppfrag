@@ -474,15 +474,15 @@ static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPri
 
   const BambuState& st = *w.s;
   if (w.active && w.readings) {
-    // 12.3.9: percentage in 48 px, time left and the done-at time beside it.
+    // 12.3.9: percentage in 48 px, time left and the done-at time beside it. The printer's name shares the layer's
+    // line: a line of its own has no room above the numbers.
     const wtl::PrintCardLayout L = wtl::printCardLayout(s, r, true);
-    uiDrawFit(wtPrinterName(w), L.names.x, L.names.y, L.names.w, FONT_SMALL, TL_DATUM, OS12V_MUTED, bg);
     const char* job = jobDisplayName(st);
-    uiDrawFit(job && job[0] ? job : "Print in progress", L.names.x, L.names.y + 15, L.names.w, FONT_BODY, TL_DATUM, OS12V_TEXT, bg);
+    uiDrawFit(job && job[0] ? job : "Print in progress", L.names.x, L.names.y, L.names.w, FONT_BODY, TL_DATUM, OS12V_TEXT, bg);
     wtDrawRunningPrint(L, w);
     char line[64];
-    line[0] = 0;
-    if (st.totalLayers) snprintf(line, sizeof(line), "Layer %u of %u", (unsigned)st.layerNum, (unsigned)st.totalLayers);
+    if (st.totalLayers) snprintf(line, sizeof(line), "%s · Layer %u of %u", wtPrinterName(w), (unsigned)st.layerNum, (unsigned)st.totalLayers);
+    else strlcpy(line, wtPrinterName(w), sizeof(line));
     uint16_t lineColor = OS12V_MUTED;
     if (w.alerts) { wtAlertText(w, line, sizeof(line)); lineColor = OS12V_RED; }
     wtText(line, L.detail.x, L.detail.y, L.detail.w, FONT_BODY, TL_DATUM, lineColor);

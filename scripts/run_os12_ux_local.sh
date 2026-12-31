@@ -171,6 +171,9 @@ python3 "$ROOT/scripts/validate_os12_portal_phone_fit.py" --repo "$BUILD"
 python3 "$ROOT/apply_workshop_os12_portal_localai_theme.py" --repo "$BUILD" --apply
 # Version labels show the running release instead of v11.28 / 12.0.0.
 python3 "$ROOT/apply_workshop_os12_portal_release_labels.py" --repo "$BUILD" --apply
+# The Touchscreen tab shows the display's own picture instead of a drawing of an older interface.
+python3 "$ROOT/apply_workshop_os12_portal_real_screen.py" --repo "$BUILD" --apply
+python3 "$ROOT/scripts/validate_os12_portal_real_screen.py" --repo "$BUILD"
 # LocalAI-style icon rail on desktop, icons in the phone drawer.
 python3 "$ROOT/apply_workshop_os12_portal_icon_rail.py" --repo "$BUILD" --apply
 # The finished portal boots: _profileCaps is initialised before boot() reads

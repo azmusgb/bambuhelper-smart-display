@@ -423,17 +423,17 @@ inline Rect holdTouchRect(Screen s, const Rect& row) {
 inline int cardChevronX(const Rect& card) { return card.right() - 16; }
 
 // Print status card while a print runs (12.3.9). Home's card (112 px,
-// tappable, with a chevron) also has the printer and job names on top;
-// Printer > Status (two slots in landscape) has the job name as its detail
-// line. The parts are laid out in an 88 px block (Printer) or a 101 px block
-// (Home), centred in taller cards.
+// tappable, with a chevron) also has the job name on top; Printer > Status
+// (two slots in landscape) has the job name as its detail line. The parts are
+// laid out in an 88 px block (Printer) or a 97 px block (Home), centred in
+// taller cards. A text line is 19 px high in FONT_BODY and 23 px in FONT_LARGE.
 struct PrintCardLayout {
-  Rect names;    // Home only: printer name (10 px) over the job name (14 px)
+  Rect names;    // Home only: the job name
   Rect percent;  // the digits in the 48 px numeric font, then "%"
-  Rect left;     // "12h 53m left" (19 px), or "Paused"
-  Rect doneAt;   // "Done 9:09 AM" (14 px)
+  Rect left;     // "12h 53m left", or "Paused"
+  Rect doneAt;   // "Done 9:09 AM"
   Rect bar;      // progress bar
-  Rect detail;   // Home: layer, or the first error; Printer: the job name
+  Rect detail;   // Home: printer name and layer, or the first error; Printer: the job name
 };
 
 static const int16_t kPercentW = 116;  // "100" in font 6 (3 x 27 px) and "%" in 19 px
@@ -445,18 +445,16 @@ inline PrintCardLayout printCardLayout(Screen s, const Rect& card, bool home) {
   PrintCardLayout c;
   const int x = card.x + 18;
   const int w = card.w - 18 - (home ? 34 : 18);  // Home leaves room for the chevron
-  const int block = home ? 101 : 88;  // Home: names, digits, bar, detail in the 112 px card
+  const int block = home ? 97 : 88;  // Home: job name, digits, bar, detail in the 112 px card
   const int y = card.y + (card.h > block ? (card.h - block) / 2 : 0);
-  // Printer's card is only 88 px: tighter gaps there keep the 14 px detail line's glyphs (which reach a few px
-  // below its 16 px box) off the card's bottom border.
-  const int top = home ? 28 : 2;
+  const int top = home ? 20 : 2;
   const int colX = x + kPercentW + 8, colW = x + w - colX;
-  c.names = home ? makeRect(x, y + 2, w, 26) : makeRect(0, 0, 0, 0);
+  c.names = home ? makeRect(x, y, w, 19) : makeRect(0, 0, 0, 0);
   c.percent = makeRect(x, y + top, kPercentW, kPercentH + 6);
-  c.left = makeRect(colX, y + top + 2, colW, 22);
-  c.doneAt = makeRect(colX, y + top + 26, colW, 18);
+  c.left = makeRect(colX, y + top + 2, colW, 23);
+  c.doneAt = makeRect(colX, y + top + 25, colW, 19);
   c.bar = makeRect(x, y + top + kPercentH + (home ? 6 : 10), w, kProgressH);
-  c.detail = makeRect(x, c.bar.bottom() + (home ? 1 : 2), w, 16);
+  c.detail = makeRect(x, c.bar.bottom() + 2, w, 19);
   return c;
 }
 

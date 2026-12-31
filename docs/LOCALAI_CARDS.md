@@ -134,7 +134,7 @@ Portal routes:
 
 | Route | What it does |
 |---|---|
-| `GET /os12/localai/status` | the cards the display last got, when, and why not; also `backend` and `aiAvailable` |
+| `GET /os12/localai/status` | the cards the display last got, when, and why not; also `backend`, `aiAvailable` and `clockFrom` (what set the clock: `internet`, `server` for the `Date` header of these answers, or `none`) |
 | `POST /os12/localai/config` | form fields `address`, `name`, `key`, `ca`, and `backend` (`localai` or `pihub`; missing means Local AI) |
 | `POST /os12/localai/clear` | forgets the settings |
 

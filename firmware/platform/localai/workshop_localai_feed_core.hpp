@@ -406,6 +406,45 @@ inline bool messageIsNew(uint64_t seq, uint64_t lastShown, uint32_t atEpoch, uin
   return atEpoch && nowEpoch && nowEpoch >= atEpoch && nowEpoch - atEpoch <= 120;
 }
 
+// 31 Dec 2026: the clock. Internet time (SNTP) sets it when it arrives. Until then the display uses the Date header of
+// the backend's answers, which come over a connection whose certificate was checked.
+static const uint32_t kClockSetEpoch = 1700000000UL;  // earlier than this: the clock was never set
+static const uint32_t kClockDriftS = 30UL;
+enum class ClockFrom : uint8_t { None = 0, Server, Internet };
+inline const char* clockFromName(ClockFrom f) {
+  return f == ClockFrom::Internet ? "internet" : f == ClockFrom::Server ? "server" : "none";
+}
+
+// "Thu, 31 Dec 2026 06:22:16 GMT" (RFC 9110) as epoch seconds; 0 for anything else, or a time before kClockSetEpoch.
+inline uint32_t httpDateEpoch(const char* v) {
+  if (!v) return 0;
+  while (*v == ' ') ++v;
+  char month[4] = "", zone[4] = "";
+  int day = 0, year = 0, h = 0, m = 0, sec = 0;
+  if (sscanf(v, "%*3[A-Za-z], %2d %3[A-Za-z] %4d %2d:%2d:%2d %3[A-Z]", &day, month, &year, &h, &m, &sec, zone) != 7) return 0;
+  static const char kMonths[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  const char* at = strlen(month) == 3 ? strstr(kMonths, month) : nullptr;
+  if (!at || (at - kMonths) % 3 || strcmp(zone, "GMT")) return 0;
+  const int mon = (int)(at - kMonths) / 3;
+  const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+  static const uint8_t kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (year < 2023 || year > 2099 || h < 0 || h > 23 || m < 0 || m > 59 || sec < 0 || sec > 60) return 0;
+  if (day < 1 || day > kDays[mon] + (mon == 1 && leap ? 1 : 0)) return 0;
+  uint32_t days = 0;
+  for (int y = 1970; y < year; ++y) days += (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 ? 366 : 365;
+  for (int k = 0; k < mon; ++k) days += kDays[k] + (k == 1 && leap ? 1 : 0);
+  days += (uint32_t)(day - 1);
+  const uint32_t t = days * 86400UL + (uint32_t)h * 3600UL + (uint32_t)m * 60UL + (uint32_t)sec;
+  return t >= kClockSetEpoch ? t : 0;
+}
+
+// Whether the clock (`now`, set by `from`) should take the server's time.
+inline bool takeServerTime(uint32_t now, uint32_t server, ClockFrom from) {
+  if (!server || from == ClockFrom::Internet) return false;
+  if (now < kClockSetEpoch) return true;
+  return (now > server ? now - server : server - now) > kClockDriftS;
+}
+
 // 12.6: the display's heartbeat to Local AI, and how long a long poll may wait.
 static const uint32_t kHeartbeatMs = 300000UL;
 static const uint32_t kEventsHoldMs = 30000UL;

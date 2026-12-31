@@ -45,8 +45,10 @@
 #include <ctime>
 
 #include <esp_heap_caps.h>
+#include <esp_sntp.h>
 #include <esp_system.h>
 #include <nvs.h>
+#include <sys/time.h>
 
 #if __has_include("smart_home_build.h")
 #include "smart_home_build.h"
@@ -106,6 +108,7 @@ bool g_verdictPending = false;
 char g_verdictId[20] = {};            // the request id in g_verdictBody
 int g_lastCode = 0;                   // the last answer's HTTP status (the task's, one request at a time)
 bool g_requestSent = false;           // whether that request left the display (it may have worked without an answer)
+volatile lai::ClockFrom g_clockFrom = lai::ClockFrom::None;  // written by this task and by SNTP's callback
 std::uint32_t g_nextBeatAtMs = 0;
 std::uint32_t g_eventsPauseUntilMs = 0;  // after a failed long poll (older Local AI: 404), wait before the next
 char g_sig[24] = {};                  // what the long poll compares
@@ -212,6 +215,13 @@ bool openRequestTo(WiFiClientSecure& client, lai::Backend backend, const char* a
             String v = line.substring(13);
             v.trim();
             copyText(contentType, contentTypeLen, v.c_str());
+        } else if (lower.startsWith("date:")) {
+            // 31 Dec 2026: sets the clock when internet time hasn't (lai::takeServerTime).
+            const std::uint32_t server = lai::httpDateEpoch(line.c_str() + 5);
+            if (lai::takeServerTime((std::uint32_t)time(nullptr), server, g_clockFrom)) {
+                const timeval tv = {(time_t)server, 0};
+                if (settimeofday(&tv, nullptr) == 0) g_clockFrom = lai::ClockFrom::Server;
+            }
         }
     }
     if (code < 200 || code > 299) {
@@ -655,6 +665,7 @@ bool mountSettings() {
 }
 
 void workshopLocalAiFeedBegin() {
+    sntp_set_time_sync_notification_cb([](timeval*) { g_clockFrom = lai::ClockFrom::Internet; });
     if (!ensureCaBuffer()) return;
     if (mountSettings() && LittleFS.exists(kSettingsPath)) {
         File f = LittleFS.open(kSettingsPath, "r");
@@ -924,6 +935,7 @@ WorkshopLocalAiFeedStatus workshopLocalAiFeedStatus() {
     s.needsFromPi = g_snap.needsFromPi;
     s.backend = g_snap.backend;
     s.aiAvailable = g_snap.aiAvailable;
+    s.clockFrom = g_clockFrom;
     memcpy(s.status, g_snap.status, sizeof(s.status));
     portEXIT_CRITICAL(&g_mux);
     return s;
