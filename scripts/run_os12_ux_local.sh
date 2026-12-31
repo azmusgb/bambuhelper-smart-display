@@ -96,6 +96,11 @@ python3 -m py_compile "$ROOT/scripts/accept_os12_status_lite_runtime.py"
 python3 "$ROOT/apply_workshop_os12_rapid_reset.py" --repo "$BUILD" --source-root "$ROOT" --apply
 python3 "$ROOT/scripts/validate_os12_rapid_reset.py" --repo "$BUILD"
 
+# 12.10.0: an update must not fill the 20 KB settings memory, and a full one
+# must not keep the display in Safe Mode.
+python3 "$ROOT/apply_workshop_os12_settings_space.py" --repo "$BUILD" --apply
+python3 "$ROOT/scripts/validate_os12_settings_space.py" --repo "$BUILD"
+
 # 12.2.0: a second device-issued key, scoped to GET /api/portal-code only, so
 # Local AI can show the Local Portal sign-in code. Before the More overhaul,
 # which draws its touchscreen row and reads its prompt.
