@@ -328,6 +328,29 @@ static void checkPlate() {
   CHECK(!std::strcmp(w, "Nothing was sent."), "never empty");
 }
 
+// 31 Dec 2026: the clock stayed "Not set yet" for hours because internet time never arrived, while Pi Hub answered every
+// minute with its own time in the Date header.
+static void checkClock() {
+  CHECK(httpDateEpoch("Thu, 31 Dec 2026 06:22:16 GMT") == 1798698136UL, "a Date header is read");
+  CHECK(httpDateEpoch(" Thu, 31 Dec 2026 06:22:16 GMT\r") == 1798698136UL, "with the header's own space and line end");
+  CHECK(httpDateEpoch("Tue, 29 Feb 2028 00:00:00 GMT") == 1835395200UL, "a leap day");
+  CHECK(httpDateEpoch("Wed, 01 Mar 2028 00:00:00 GMT") == 1835481600UL, "the day after it");
+  CHECK(httpDateEpoch("Thu, 01 Jan 1970 00:00:00 GMT") == 0, "a server without a clock is not believed");
+  CHECK(httpDateEpoch("Thu, 31 Dec 2026 24:22:16 GMT") == 0, "no such hour");
+  CHECK(httpDateEpoch("Thu, 31 Foo 2026 06:22:16 GMT") == 0, "no such month");
+  CHECK(httpDateEpoch("Thu, 30 Feb 2026 06:22:16 GMT") == 0, "no such day");
+  CHECK(httpDateEpoch("Thu, 31 Dec 2026 06:22:16 EST") == 0, "only GMT");
+  CHECK(httpDateEpoch("2026-12-31T06:22:16Z") == 0, "another format");
+  CHECK(httpDateEpoch("") == 0 && httpDateEpoch(nullptr) == 0, "nothing sent");
+  const uint32_t t = 1798698136UL;
+  CHECK(takeServerTime(4085, t, ClockFrom::None), "an unset clock takes the server's time");
+  CHECK(!takeServerTime(4085, 0, ClockFrom::None), "but not when the server gave none");
+  CHECK(!takeServerTime(t + 5, t, ClockFrom::Server), "a few seconds apart: left alone");
+  CHECK(takeServerTime(t + 90, t, ClockFrom::Server), "drifted ahead: set again");
+  CHECK(takeServerTime(t - 90, t, ClockFrom::Server), "drifted behind: set again");
+  CHECK(!takeServerTime(t + 90, t, ClockFrom::Internet), "internet time is never overruled");
+}
+
 int main() {
   CHECK(nextDelayMs(0) == 60000UL, "a minute after an answer");
   CHECK(nextDelayMs(1) == 120000UL && nextDelayMs(2) == 240000UL && nextDelayMs(3) == 480000UL, "doubling backoff");
@@ -393,6 +416,7 @@ int main() {
   checkPiHub();
   checkHomeTop();
   checkPlate();
+  checkClock();
   std::printf("localai-feed smoke: %s (%d checks)\n", failures ? "FAIL" : "PASS", checks);
   return failures ? 1 : 0;
 }
