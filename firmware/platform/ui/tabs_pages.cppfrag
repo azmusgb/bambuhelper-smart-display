@@ -507,7 +507,7 @@ static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPri
 
   const char* headline = "Ready for the next print";
   uint16_t headColor = OS12V_TEXT;
-  char detail[96];
+  char detail[96], finished[40];
   detail[0] = 0;
   if (!w.online) {
     headline = "Printer offline";
@@ -530,8 +530,11 @@ static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPri
     headColor = OS12V_GREEN;
     const char* job = jobDisplayName(st);
     char at[24];
-    if (wtClockOf(at, sizeof(at), (time_t)st.finishEpoch)) snprintf(detail, sizeof(detail), "%s · done at %s", job && job[0] ? job : "Last print", at);
-    else strlcpy(detail, job && job[0] ? job : "Take the print off the plate.", sizeof(detail));
+    if (wtClockOf(at, sizeof(at), (time_t)st.finishEpoch)) {  // in the headline: the job's name has one line of its own
+      snprintf(finished, sizeof(finished), "Finished at %s", at);
+      headline = finished;
+    }
+    strlcpy(detail, job && job[0] ? job : "Take the print off the plate.", sizeof(detail));
   } else {
     strlcpy(detail, "Start a print from Bambu Studio or the printer.", sizeof(detail));
   }

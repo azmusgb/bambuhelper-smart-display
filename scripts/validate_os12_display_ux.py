@@ -86,6 +86,9 @@ def main() -> int:
     # A row's label and words share the row by what the label needs, so neither is cut while there is room beside it.
     body = block(hub, "static void wsDrawRowBodyKit(const wsm::Screen& s, wsm::RowKind kind, const char* labelText, const WsRowView& v,")
     need(body, "wsm::splitRow(label, valueSlot, tft.textWidth(labelText))", "a row's words get the room its label leaves")
+    # Home's finished card has one line for the job while a tap clears the plate: the time was cut off after a long name.
+    card = block(hub, "static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPrint& w)")
+    need(card, 'snprintf(finished, sizeof(finished), "Finished at %s", at);', "Home says when the print finished, whatever the job's name")
     # /hub/show warning opens the first warning's sheet, so a capture can check it without a finger on the glass.
     view = block(hub, "static bool wtShowPrinterView(const char* name)")
     need(view, 'if (name && strcmp(name, "warning") == 0) return wtWarnShow();', "/hub/show warning")
