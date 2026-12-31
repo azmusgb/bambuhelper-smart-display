@@ -11,6 +11,9 @@ of reset. The counting rule is the host-tested pure policy in
 ``firmware/platform/recovery/rapid_reset_policy.hpp``: each boot adds one; a
 boot that stays up for 15 s clears it; the third rapid boot in a row enters
 Safe Mode and starts the count again.
+
+0 is stored as "no key". With NVS full, writing 0 fails, and the display then
+entered Safe Mode at every restart (WS350, 30 Dec 2026); erasing always works.
 """
 from __future__ import annotations
 
@@ -47,7 +50,8 @@ NEW_PROBE = '''  {
     bool rapidSafe=false;
     prefs.begin(kNamespace,false);
     const uint8_t next=workshop::recovery::rapidResetOnBoot(prefs.getUChar("rapid",0),rapidSafe);
-    prefs.putUChar("rapid",next);
+    // Erased, not written as 0: erasing works when NVS is full, writing doesn't.
+    if(next==0)prefs.remove("rapid");else prefs.putUChar("rapid",next);
     prefs.end();
     sRapidCount=rapidSafe?workshop::recovery::kRapidResetLimit:next;
     if(rapidSafe){sSafeMode=true;Serial.println("Recovery: triple reset -> Safe Mode");}
@@ -59,7 +63,7 @@ OLD_TICK = '''  if(!sRapidCleared && now>=kRapidClearMs){sRapidCount=0;sRapidCle
 NEW_TICK = '''  if(workshop::recovery::rapidResetWindowClosed(now,sRapidCleared)){
     sRapidCount=0;sRapidCleared=true;
     prefs.begin(kNamespace,false);
-    if(prefs.getUChar("rapid",0)!=0)prefs.putUChar("rapid",0);
+    if(prefs.isKey("rapid"))prefs.remove("rapid");
     prefs.end();
   }
 '''

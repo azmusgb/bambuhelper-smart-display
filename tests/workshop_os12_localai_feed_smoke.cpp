@@ -248,20 +248,21 @@ static void checkPiHub() {
   CHECK(!validHubKey("hubd_AbC-_0123456789abcdefghijklmno+q"), "not url-safe");
   CHECK(!validHubKey("hubd_AbC-_0123456789abcdefghijklmnopqr"), "33 chars");
 
-  // hub_image_paths
-  CHECK(validImagePath("/api/display/images/0") && validImagePath("/api/display/images/5") &&
-        validImagePath("/api/display/images/poster"), "hub pictures");
-  CHECK(!validImagePath("/api/display/images/6") && !validImagePath("/api/display/images/12") &&
-        !validImagePath("/api/display/images/0?x") && !validImagePath("/api/display/images/") &&
-        !validImagePath("/api/display/images/poster2"), "only hub's own picture paths");
-  CHECK(validImagePath("/api/images/view?id=1") && validImagePath("/api/display/poster?x=1"), "Local AI's picture paths still valid");
-
   CHECK(kMaxCards == 8, "eight cards");
   CHECK(shownKind("printer") && shownKind("ai") && !shownKind("image"), "printer and ai cards are shown");
-  CHECK(askFor(card("printer")) && !strcmp(askFor(card("printer")), "health") && !askFor(card("ai")), "asks");
-  Card own = card("printer");
-  copyUtf8(own.ask, sizeof(own.ask), "today");
-  CHECK(!strcmp(askFor(own), "today"), "a card's own ask wins");
+
+  // What a tap on a card opens. Everything else it says is already on the row: no chevron, no pressed outline.
+  Card judge = card("lab");
+  copyUtf8(judge.ask, sizeof(judge.ask), "lab-judge");
+  CHECK(cardTap(judge, true, false) == CardTap::None, "a lab card without a run has no sheet");
+  copyUtf8(judge.run, sizeof(judge.run), "PR-021-01");
+  CHECK(cardTap(judge, true, false) == CardTap::Judge, "Judge it opens its sheet");
+  CHECK(cardTap(card("printer"), true, true) == CardTap::Printer, "a plate that waits: Printer, where Clear plate is");
+  CHECK(cardTap(card("printer"), true, false) == CardTap::None, "else the printer card only tells");
+  CHECK(cardTap(card("status"), false, false) == CardTap::Pair, "not set up: pair");
+  CHECK(cardTap(card("status"), true, false) == CardTap::None, "not answering: the row says why");
+  const char* quiet[] = {"needs", "weather", "lab", "running", "playing", "ai", "done"};
+  for (const char* k : quiet) CHECK(cardTap(card(k), true, true) == CardTap::None, k);
 
   // pihub_sample_all_kept: kinds from tests/fixtures/pihub_feed_v2_pc_asleep.json, in order
   const char* asleep[] = {"needs", "printer", "lab", "home", "playing", "materials", "weather", "ai"};
@@ -284,6 +285,47 @@ static void checkPiHub() {
   ok = fixtureKinds(fixturePath("pihub_feed_v2_pc_awake.json"), kinds, 16, n) && n == 12;
   for (size_t i = 0; ok && i < n; ++i) ok = kinds[i] == awake[i];
   CHECK(ok, "pc_awake fixture kinds match");
+}
+
+// Clear plate is offered only while Pi Hub's own printer card says the plate waits; the card's id says which state it
+// reads ("printer-finished", "printer-failed"), and "-stale" when that reading is old.
+static void checkPlate() {
+  Card c[2] = {};
+  std::strcpy(c[0].kind, "needs"); std::strcpy(c[0].id, "printer-failed");
+  std::strcpy(c[1].kind, "printer"); std::strcpy(c[1].id, "printer-finished");
+  CHECK(plateFrom(c, 2, true) == Plate::Finished, "a finished print waits for the plate");
+  std::strcpy(c[1].id, "printer-failed");
+  CHECK(plateFrom(c, 2, true) == Plate::Failed, "a failed print waits for the plate");
+  CHECK(plateFrom(c, 1, true) == Plate::Unknown, "only the printer's card says so");
+  CHECK(plateFrom(c, 2, false) == Plate::Unknown, "an old feed says nothing");
+  std::strcpy(c[1].id, "printer-finished-stale");
+  CHECK(plateFrom(c, 2, true) == Plate::Unknown, "Pi Hub's old reading of the printer says nothing");
+  const char* gone[] = {"printer-idle", "printer-printing", "printer-paused"};
+  for (const char* id : gone) { std::strcpy(c[1].id, id); CHECK(plateFrom(c, 2, true) == Plate::NotWaiting, id); }
+  const char* unread[] = {"printer-offline", "printer-unknown", "printer-", ""};
+  for (const char* id : unread) { std::strcpy(c[1].id, id); CHECK(plateFrom(c, 2, true) == Plate::Unknown, "a state Pi Hub can't read says nothing"); }
+  CHECK(plateFrom(nullptr, 0, true) == Plate::Unknown, "no cards");
+  CHECK(plateWaits(Plate::Finished) && plateWaits(Plate::Failed) && !plateWaits(Plate::NotWaiting) && !plateWaits(Plate::Unknown), "what waits");
+
+  // The red alert for a failed print ends when the plate is cleared, on this display or anywhere else.
+  bool waited = false;
+  CHECK(!plateCleared(waited, Plate::NotWaiting), "the feed still shows the print from before it failed");
+  CHECK(!plateCleared(waited, Plate::Unknown) && !plateCleared(waited, Plate::Failed), "waiting now");
+  CHECK(!plateCleared(waited, Plate::Unknown), "Pi Hub away: not cleared");
+  CHECK(plateCleared(waited, Plate::NotWaiting) && !waited, "it waited, and no longer does");
+
+  // How a Clear plate request went, in words. Never "cleared" without the service's yes, and a request that was sent
+  // and got no answer may have worked.
+  char w[96];
+  CHECK(clearAccepted(200) && clearAccepted(202) && !clearAccepted(0) && !clearAccepted(409) && !clearAccepted(502), "only a 2xx is a yes");
+  clearWords(w, sizeof(w), 409, true, "The printer is busy with another command.", "Pi Hub");
+  CHECK(!std::strcmp(w, "The printer is busy with another command."), "the service's own words");
+  clearWords(w, sizeof(w), 0, true, "Pi Hub answered HTTP 0.", "Pi Hub");
+  CHECK(!std::strcmp(w, "Pi Hub didn't say if it worked. Check the printer before you try again."), "sent, no answer: unknown");
+  clearWords(w, sizeof(w), 0, false, "Waiting for Wi-Fi.", "Pi Hub");
+  CHECK(!std::strcmp(w, "Waiting for Wi-Fi."), "never sent: why not");
+  clearWords(w, sizeof(w), 0, false, "", "Pi Hub");
+  CHECK(!std::strcmp(w, "Nothing was sent."), "never empty");
 }
 
 int main() {
@@ -314,53 +356,11 @@ int main() {
   CHECK(validTlsName("localai.home.arpa"), "the certificate name");
   CHECK(!validTlsName("localhost") && !validTlsName("LocalAI.home.arpa") && !validTlsName("a b.c") && !validTlsName(".x.y") && !validTlsName(""), "names refused");
 
-  // 12.4.2: ask buttons and the latest image.
-  CHECK(validQuestion("needs") && validQuestion("running") && validQuestion("health"), "the three questions");
-  CHECK(!validQuestion("delete") && !validQuestion("") && !validQuestion(nullptr), "other questions refused");
-  CHECK(validImagePath("/api/images/view?filename=a.png&type=output&preview=jpeg%3B80"), "Local AI's image route");
-  CHECK(!validImagePath("/api/display/feed") && !validImagePath("https://x/api/images/view?a=1") && !validImagePath(nullptr), "other paths refused");
-  CHECK(!validImagePath("/api/images/view?a=1 HTTP/1.0\r\nX: y") && !validImagePath("/api/images/view?a=b c"), "no spaces or line breaks");
-  {
-    const uint8_t sof0[] = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x02, 0x00, 0x04, 0x00, 0x03};
-    uint16_t w = 0, h = 0;
-    CHECK(jpegSize(sof0, sizeof(sof0), w, h) && w == 1024 && h == 512, "baseline size from SOF0 after APP0");
-    const uint8_t sof2[] = {0xFF, 0xD8, 0xFF, 0xC2, 0x00, 0x11, 0x08, 0x02, 0x00, 0x04, 0x00};
-    CHECK(!jpegSize(sof2, sizeof(sof2), w, h), "progressive refused");
-    const uint8_t png[] = {0x89, 'P', 'N', 'G', 0, 0, 0, 0};
-    CHECK(!jpegSize(png, sizeof(png), w, h) && !jpegSize(sof0, 12, w, h), "not a JPEG, or cut short");
-  }
-  CHECK(fitScale(1024, 1024, 480, 292) > 0.285f && fitScale(1024, 1024, 480, 292) < 0.286f, "fit by height");
-  CHECK(fitScale(1920, 1080, 480, 292) == 0.25f, "fit by width");
-  CHECK(fitScale(200, 100, 480, 292) == 1.0f && fitScale(0, 10, 480, 292) == 0.0f, "never upscaled; no size, no scale");
-
-  {
-    char t[24];
-    const uint32_t now = 1792500000UL;
-    agoText(t, sizeof(t), now, now - 30); CHECK(!strcmp(t, "just now"), "just now");
-    agoText(t, sizeof(t), now, now - 12 * 60); CHECK(!strcmp(t, "12 min ago"), "minutes");
-    agoText(t, sizeof(t), now, now - 3 * 3600 - 5); CHECK(!strcmp(t, "3 h ago"), "hours");
-    agoText(t, sizeof(t), now, now - 30 * 3600); CHECK(!strcmp(t, "yesterday"), "yesterday");
-    agoText(t, sizeof(t), now, now - 4 * 86400); CHECK(!strcmp(t, "4 days ago"), "days");
-    agoText(t, sizeof(t), now, 0); CHECK(!t[0], "unknown time: nothing");
-    agoText(t, sizeof(t), 0, now); CHECK(!t[0], "clock not set: nothing");
-    agoText(t, sizeof(t), now, now + 3600); CHECK(!t[0], "made in the future: nothing");
-  }
   {  // 12.6
     CHECK(shownKind("done") && shownKind("disk"), "finished work and the disk are shown");
     CHECK(shownKind("playing") && shownKind("home"), "12.8: Now playing and the Pi hub's issue are shown");
-    CHECK(validImagePath("/api/display/poster?n=0") && !validImagePath("/api/display/posterx") && !validImagePath("/api/display/poster?n=0 x"), "12.8: the poster route");
-    CHECK(validQuestion("today") && validQuestion("next") && validQuestion("weather"), "the new questions");
-    Card c{};
-    strcpy(c.kind, "running");
-    CHECK(!strcmp(askFor(c), "running"), "a card asks by its kind");
-    strcpy(c.ask, "today");
-    CHECK(!strcmp(askFor(c), "today"), "or by what Local AI says");
-    strcpy(c.ask, "delete");
-    strcpy(c.kind, "image");
-    CHECK(askFor(c) == nullptr, "a bad ask and no kind: nothing");
-    strcpy(c.kind, "disk"); c.ask[0] = 0;
-    CHECK(!strcmp(askFor(c), "health"), "the disk asks about health");
-    CHECK(validPage("image") && validPage("camera") && !validPage("settings") && !validPage(nullptr), "pages a message may open");
+    CHECK(validPage("localai") && validPage("camera") && validPage("printer") && !validPage("settings") && !validPage(nullptr), "pages a message may open");
+    CHECK(!validPage("image"), "the picture gallery is gone");
     CHECK(messageIsNew(5, 4, 0, 0) && !messageIsNew(4, 4, 0, 0), "newer than the last shown");
     CHECK(messageIsNew(9, 0, 1000, 1100) && !messageIsNew(9, 0, 1000, 1200) && !messageIsNew(9, 0, 0, 1100), "after a restart: the last 2 minutes only");
   }
@@ -392,6 +392,7 @@ int main() {
   checkNeedsAndLab();
   checkPiHub();
   checkHomeTop();
+  checkPlate();
   std::printf("localai-feed smoke: %s (%d checks)\n", failures ? "FAIL" : "PASS", checks);
   return failures ? 1 : 0;
 }

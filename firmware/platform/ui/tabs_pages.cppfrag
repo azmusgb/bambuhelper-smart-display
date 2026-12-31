@@ -48,47 +48,32 @@ struct WtPrint {
 
 static bool g_wtFailedDismissed = false;
 
-#ifdef ARDUINO
-static void wtBambuddyClearTask(void*) {
-  WiFiClient client;
-  client.setTimeout(2);
-  if (client.connect("10.0.0.80", 8000)) {
-    client.print("POST /api/v1/printers/1/clear-plate HTTP/1.1\r\nHost: 10.0.0.80:8000\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    client.stop();
-  }
-  if (client.connect("10.0.0.80", 8000)) {
-    client.print("POST /api/v1/printers/1/hms/clear HTTP/1.1\r\nHost: 10.0.0.80:8000\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    client.stop();
-  }
-  vTaskDelete(nullptr);
-}
-#endif
-
-static void wtDismissFailedAlert() {
-  g_wtFailedDismissed = true;
-#ifdef ARDUINO
-  // Through Local AI, which holds Bambuddy's key; the direct call (no key) only while Local AI isn't set up, and it
-  // stops working once Bambuddy's sign-in is on.
-  if (!workshopLocalAiFeedClearPrinter()) xTaskCreate(wtBambuddyClearTask, "bambuddyClear", 4096, nullptr, 1, nullptr);
-#endif
-}
+// Clear plate: the question ("Is the plate empty?") on Home and Printer, and how the request went. The rules are
+// wtl::ClearPlate's (tabs_layout.hpp); Pi Hub sends the command and checks the printer's state again first.
+static wtl::ClearPlate g_wtClear;
+static uint32_t g_wtClearSeq = 0;      // the feed's count of finished requests, as last seen
+static char g_wtClearWords[96] = {};   // why the last one didn't go through
+static uint8_t g_wtPrinterScroll = 0;  // Printer's list, by items (Status and Control have more rows than fit)
 
 // 12.8.1: a failed print keeps the big card and red Attention chip while the
 // print is recent and unacknowledged. Once the printer has cooled down to room
-// temperature (nozzle < 45°C, bed < 35°C) and either 30 minutes have elapsed
-// or the user tapped to dismiss it, Home returns to Local AI and calm idle,
+// temperature (nozzle < 45°C, bed < 35°C) and 30 minutes have elapsed, or
+// the plate has been cleared (here or anywhere else), Home returns to calm idle,
 // and the chip returns to Ready. The Printer tab retains the failed job name in
 // muted text on its status row.
 static bool wtFailedRecently(const BambuState* s, bool failed, bool active) {
   static uint32_t seenAt = 0;
   static bool coldOnBoot = false;
+  static bool waited = false;  // Pi Hub has said this failed print's plate waits
 
   if (active) {
     g_wtFailedDismissed = false;
+    waited = false;
     seenAt = 0;
     coldOnBoot = false;
     return false;
   }
+  if (failed && workshop::localai::plateCleared(waited, workshopLocalAiFeedPlate())) g_wtFailedDismissed = true;
   if (!failed || !s || g_wtFailedDismissed) {
     seenAt = 0;
     coldOnBoot = false;
@@ -165,6 +150,11 @@ static WtPrint wtPrint() {
     w.color = w.stateKnown ? OS12V_GREEN : OS12V_MUTED;
   }
   return w;
+}
+
+// Clear plate is offered while Pi Hub says the plate waits and this display doesn't see a print running.
+static bool wtClearOffered(const WtPrint& w) {
+  return !w.active && workshop::localai::plateWaits(workshopLocalAiFeedPlate());
 }
 
 static const char* wtPrinterName(const WtPrint& w) {
@@ -244,12 +234,7 @@ static void wtAlertText(const WtPrint& w, char* out, size_t len) {
 #endif
   if (w.failed) {
     const char* job = (w.s) ? jobDisplayName(*w.s) : nullptr;
-    if (job && job[0]) {
-      if (w.failedActive) snprintf(out, len, "%s · Tap to dismiss", job);
-      else snprintf(out, len, "%s", job);
-    } else {
-      strlcpy(out, w.failedActive ? "The last print failed. Tap to dismiss." : "The last print failed.", len);
-    }
+    strlcpy(out, job && job[0] ? job : "The last print failed.", len);
   }
 }
 
@@ -470,6 +455,9 @@ static void wtDrawTemps(const wsm::Screen& s, const wsm::Rect& area, const WtPri
 // Home
 // ---------------------------------------------------------------------------
 
+// Whether a tap on Home's big card asks to clear the plate: a finished or failed print whose plate waits.
+static bool wtHomeCardClears(const WtPrint& w) { return (w.finished || w.failed) && wtClearOffered(w); }
+
 // What the Home card shows; also the text a capture reviewer reads.
 static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPrint& w) {
   wtDrawCardSurface(r, w.color);
@@ -535,7 +523,9 @@ static void wtDrawHomeCard(const wsm::Screen& s, const wsm::Rect& r, const WtPri
     strlcpy(detail, "Start a print from Bambu Studio or the printer.", sizeof(detail));
   }
   uiDrawFit(headline, x, r.y + 26, textW, FONT_LARGE, TL_DATUM, headColor, bg);
-  if (detail[0]) wsDrawWrapped(detail, x, r.y + 60, textW, 22, 2, FONT_BODY, OS12V_MUTED, bg);
+  const bool clear = wtHomeCardClears(w);  // its second line is then what a tap does
+  if (detail[0]) wsDrawWrapped(detail, x, r.y + 60, textW, 22, clear ? 1 : 2, FONT_BODY, OS12V_MUTED, bg);
+  if (clear) uiDrawFit("Tap to clear the plate", x, r.y + 82, textW, FONT_BODY, TL_DATUM, OS12V_ACCENT, bg);
 }
 
 // 12.6: a finished print keeps the big card (and the calm screen's line) for 30 minutes after it finished; then Home
@@ -572,7 +562,7 @@ static workshop::localai::Card wtAiCard(uint8_t i) {
   c = workshop::localai::Card{};
   strlcpy(c.kind, "status", sizeof(c.kind));
   c.tone = Tone::Info;
-  if (!ai.configured) { strlcpy(c.title, "Not set up", sizeof(c.title)); strlcpy(c.text, "Tap to pair with Local AI", sizeof(c.text)); }
+  if (!ai.configured) { strlcpy(c.title, "Not set up", sizeof(c.title)); strlcpy(c.text, "Tap to pair this display", sizeof(c.text)); }
   else if (ai.lastSuccessAtMs == 0) { strlcpy(c.title, "Connecting", sizeof(c.title)); strlcpy(c.text, ai.status, sizeof(c.text)); }
   else { strlcpy(c.title, "Not answering", sizeof(c.title)); strlcpy(c.text, ai.status, sizeof(c.text)); c.tone = Tone::Warning; }
   return c;
@@ -601,8 +591,8 @@ static uint16_t wtAiToneColor(workshop::localai::Tone t) {
 static uint16_t wtToneColor(workshop::localai::Tone t) { return t == workshop::localai::Tone::Info ? OS12V_ACCENT : wtAiToneColor(t); }
 
 // One Local AI card as a row: a luminous diode in its tone, distinct title, divider line,
-// clear details, and chevron; a tap opens the Local AI tab from Home, and asks about the card on the tab.
-static void wtDrawAiRow(const wsm::Rect& row, const workshop::localai::Card& card, uint16_t bg, const char* pill = nullptr) {
+// clear details, and a chevron when a tap opens something (Home's rows open the third tab; there, see wtAiCardTap).
+static void wtDrawAiRow(const wsm::Rect& row, const workshop::localai::Card& card, uint16_t bg, const char* pill = nullptr, bool opens = true) {
   const int16_t mid = (int16_t)(row.y + row.h / 2), x = (int16_t)(row.x + 14);
   const uint16_t dotCol = wtAiToneColor(card.tone);
 
@@ -618,7 +608,7 @@ static void wtDrawAiRow(const wsm::Rect& row, const workshop::localai::Card& car
   uiDrawFit(card.title, (int16_t)(x + 18), mid, titleW, FONT_BODY, ML_DATUM, OS12V_TEXT, bg);
 
   // 26 Oct 2026: idle Home's second need row says how many more there are ("+3 more") before its chevron.
-  int16_t right = (int16_t)(row.right() - 28);
+  int16_t right = (int16_t)(row.right() - (opens ? 28 : 14));
   if (pill && pill[0]) {
     setFont(tft, FONT_SMALL);
     const int16_t pw = (int16_t)(tft.textWidth(pill) + 16), px = (int16_t)(right - pw);
@@ -633,7 +623,7 @@ static void wtDrawAiRow(const wsm::Rect& row, const workshop::localai::Card& car
     const int16_t textX = (int16_t)(x + 18 + titleW + 10), textW = (int16_t)(right - textX);
     if (textW > 24) wtTextOn(card.text, textX, mid, textW, wsFitFont(card.text, textW, FONT_BODY, FONT_SMALL), ML_DATUM, OS12V_MUTED, bg);
   }
-  wsDrawChevronRight((int16_t)(row.right() - 16), mid, OS12V_MUTED);
+  if (opens) wsDrawChevronRight((int16_t)(row.right() - 16), mid, OS12V_MUTED);
 
   // Live progress bars along card foot
   if (!strcmp(card.kind, "playing") && card.percent <= 100) {
@@ -648,6 +638,11 @@ static void wtDrawAiRow(const wsm::Rect& row, const workshop::localai::Card& car
   }
 }
 
+// What a tap on a card of the third tab opens (workshop::localai::cardTap).
+static workshop::localai::CardTap wtAiCardTap(const workshop::localai::Card& c) {
+  return workshop::localai::cardTap(c, workshopLocalAiFeedStatus().configured, wtClearOffered(wtPrint()));
+}
+
 // 12.6: messages from Local AI (feed v2): a banner over the header for 12 s (20 s when it needs you), with a chime
 // when Local AI asks for one; a tap does its action (start the timer, or open a page). It wakes the calm screen.
 static workshop::localai::Message g_wtBanner{};
@@ -656,9 +651,92 @@ static bool wtBannerShown() { return g_wtBannerMs && millis() - g_wtBannerAt < g
 
 static uint16_t wtToneColor(workshop::localai::Tone t);
 
+// ---- Clear plate ----
+
+// Every Home, Printer and third-tab frame: how the request went, and a question whose plate stopped waiting.
+static void wtClearService() {
+  const WorkshopLocalAiClear r = workshopLocalAiFeedClearState();
+  const uint32_t now = millis();
+  if (r.seq != g_wtClearSeq && !r.busy) {
+    g_wtClearSeq = r.seq;
+    strlcpy(g_wtClearWords, r.status, sizeof(g_wtClearWords));
+    if (r.ok) { g_wtFailedDismissed = true; wsToast("Plate cleared"); }
+    else if (g_wtClear.step != wtl::ClearStep::Sending) wsToast("Plate not confirmed");  // the page was left meanwhile
+    wtl::clearDone(g_wtClear, now, r.ok);
+    g_dirty = true;
+  }
+  if (wtl::clearShown(g_wtClear) && wtl::clearTick(g_wtClear, now, wtClearOffered(wtPrint()))) g_dirty = true;
+}
+
+static void wtClearLeft() {  // setPage: any navigation closes the question
+  if (!wtl::clearShown(g_wtClear)) return;
+  wtl::clearLeave(g_wtClear);
+  g_dirty = true;
+}
+
+// The question, over Home or Printer; the tab bar under it stays live.
+static __attribute__((noinline)) void wtDrawClear(const wsm::Screen& s) {
+  if (!wtl::clearShown(g_wtClear)) return;
+  const bool asking = g_wtClear.step == wtl::ClearStep::Ask, sending = g_wtClear.step == wtl::ClearStep::Sending;
+  const wsm::Rect card = wsm::dialogCard(s);
+  hubV1125Card(wsHub(card), OS12V_AMBER, true);
+  const int16_t x = (int16_t)(card.x + 16), w = (int16_t)(card.w - 32);
+  char line[96];
+  const char* text = line;
+  if (asking) text = "Take everything off it first. Bambuddy may start the next print in its queue as soon as the plate is cleared.";
+  else if (sending) snprintf(line, sizeof(line), "Asking %s...", workshop::localai::backendInfo(workshopLocalAiFeedBackend()).label);
+  else text = g_wtClearWords;
+  uiDrawFit(asking ? "Is the plate empty?" : sending ? "Clearing the plate" : "Plate not confirmed", x, (int16_t)(card.y + 14), w,
+            FONT_BODY, TL_DATUM, OS12V_TEXT, OS12V_SURFACE2);
+  wsDrawWrapped(text, x, (int16_t)(card.y + wtl::kPromptTextY), w, wtl::kPromptLineH, wtl::kPromptLines, FONT_BODY, OS12V_MUTED,
+                OS12V_SURFACE2);
+  if (asking) {
+    hubV1125Action(wsHub(wtl::promptCancelRect(s)), "Cancel", OS12V_ACCENT, true, false);
+    hubV1125Action(wsHub(wtl::promptAllowRect(s)), "Clear plate", OS12V_AMBER, true, false);
+  } else if (!sending) {
+    hubV1125Action(wsHub(wtl::promptCloseRect(s)), "Close", OS12V_ACCENT, true, false);
+  }
+}
+
+static void wtTab(uint8_t tab);
+
+// The one place that sends Clear plate, on a tap on the question's own button.
+static bool wtClearTouch(const wsm::Screen& s, int16_t x, int16_t y) {
+  for (uint8_t i = 0; i < wsm::kTabCount; ++i)
+    if (wsm::tabTouchRect(s, i).contains(x, y)) { wtTab(i); return true; }
+  const wtl::PromptHit hit = wtl::promptHit(s, g_wtClear.step == wtl::ClearStep::Ask, x, y);
+  if (hit == wtl::PromptHit::None || g_wtClear.step == wtl::ClearStep::Sending) return true;
+  if (wtl::clearTap(g_wtClear, hit == wtl::PromptHit::Confirm, millis(), wtClearOffered(wtPrint())) &&
+      !workshopLocalAiFeedClearPrinter()) {
+    strlcpy(g_wtClearWords, "Clear plate is already running.", sizeof(g_wtClearWords));
+    wtl::clearDone(g_wtClear, millis(), false);
+  }
+  wsClick();
+  g_dirty = true;
+  return true;
+}
+
+// What a press on the question lights up: its buttons and the tabs, nothing under it.
+static bool wtClearPressRect(const wsm::Screen& s, int16_t x, int16_t y, wsm::Rect& out) {
+  for (uint8_t i = 0; i < wsm::kTabCount; ++i)
+    if (wsm::tabTouchRect(s, i).contains(x, y)) { out = wsm::tabRect(s, i); return true; }
+  const bool asking = g_wtClear.step == wtl::ClearStep::Ask;
+  const wtl::PromptHit hit = wtl::promptHit(s, asking, x, y);
+  if (hit == wtl::PromptHit::None || g_wtClear.step == wtl::ClearStep::Sending) return false;
+  out = !asking ? wtl::promptCloseRect(s) : hit == wtl::PromptHit::Confirm ? wtl::promptAllowRect(s) : wtl::promptCancelRect(s);
+  return true;
+}
+
+// Opens Printer; on Control, where Clear plate is, while a plate waits.
+static void wtOpenPrinter() {
+  if (wtClearOffered(wtPrint())) { g_printerMode = wtl::segmentOf(wtl::View::PrinterControl); g_wtPrinterScroll = 0; }
+  setPage(SCREEN_HUB_PRINTER);
+}
+
 static void wtPollMessage() {
   using workshop::localai::Tone;
   wtJudgeService();  // 26 Oct 2026: Home, Printer and the Local AI tab poll the feed here
+  wtClearService();
   if (wtBannerShown()) return;
   if (g_wtBannerMs) { g_wtBannerMs = 0; g_dirty = true; }  // the last one just went
   workshop::localai::Message m;
@@ -674,7 +752,7 @@ static void wtPollMessage() {
 static const char* wtBannerAction(char* buf, size_t len) {
   using workshop::localai::Action;
   if (g_wtBanner.action == Action::Timer) { snprintf(buf, len, "Start %u min", (unsigned)g_wtBanner.minutes); return buf; }
-  if (g_wtBanner.action == Action::Show) return !strcmp(g_wtBanner.page, "image") ? "See it" : "Open";
+  if (g_wtBanner.action == Action::Show) return "Open";
   return nullptr;
 }
 
@@ -706,11 +784,9 @@ static void wtDrawBanner(const wsm::Screen& s) {
   if (lw > 0) tft.drawFastHLine(r.x + 14, r.bottom() - 4, lw, tone);
 }
 
-static void wtOpenImage();
 static void wtOpenPage(const char* page) {
-  if (!strcmp(page, "printer")) setPage(SCREEN_HUB_PRINTER);
+  if (!strcmp(page, "printer")) wtOpenPrinter();
   else if (!strcmp(page, "camera")) wsOpenCamera(1);
-  else if (!strcmp(page, "image")) wtOpenImage();
   else setPage(SCREEN_HUB_WORKSHOP);
 }
 
@@ -1359,6 +1435,7 @@ static __attribute__((noinline)) void wtDrawHomeIdleKit(const WtPrint& w) {
   wkit::drawHomeIdle(canvas, m);
   canvas.release();  // the older draws below select their own fonts
   uiBottomNav(0, nullptr);
+  wtDrawClear(s);
   wtDrawBanner(s);  // 12.6
   hubMarkFrameDirty();
   g_dirty = false;
@@ -1389,6 +1466,7 @@ static void wtDrawHomeIdle(const WtPrint& w) {
     wsDrawRowBody(s, it.rowKind, it.label, row, r);
   }
   uiBottomNav(0, nullptr);
+  wtDrawClear(s);
   wtDrawBanner(s);  // 12.6
   hubMarkFrameDirty();
   g_dirty = false;
@@ -1399,10 +1477,9 @@ static void wtDrawHomeIdle(const WtPrint& w) {
 static uint8_t g_wtBootPreview = 0;  // 0 off, else percent + 1
 static uint32_t g_wtBootPreviewAt = 0;
 
-// Where Home's and Printer's lists are scrolled to (by items; Home's three items fit the 480 x 320 panel without scrolling, so it only
-// scrolls on a smaller one; Printer's Status and Control have more rows than fit under the tab strip).
+// Where Home's list is scrolled to (by items; Home's three items fit the 480 x 320 panel without scrolling, so it only
+// scrolls on a smaller one).
 static uint8_t g_wtHomeScroll = 0;
-static uint8_t g_wtPrinterScroll = 0;
 
 static void wtDrawHome(bool full) {
   (void)full;
@@ -1436,6 +1513,7 @@ static void wtDrawHome(bool full) {
     }
   }
   uiBottomNav(0, nullptr);
+  wtDrawClear(s);
   wtDrawBanner(s);  // 12.6
   hubMarkFrameDirty();
   g_dirty = false;
@@ -1794,6 +1872,7 @@ static const char* wtPrinterDetail(const WtPrint& w, WsRowView& v) {
 // ---- Control ----
 
 struct WtControls {
+  bool clear;  // the plate waits: the primary is Clear plate, since there is no print to pause
   bool pauseEnabled;
   const char* pauseLabel;
   const char* pauseReason;
@@ -1812,6 +1891,7 @@ struct WtControls {
 static WtControls wtControls(const WtPrint& w) {
   WtControls c;
   memset(&c, 0, sizeof(c));
+  c.clear = wtClearOffered(w);
   c.resume = w.paused;
   c.speedLevel = (w.s && w.online) ? w.s->speedLevel : 0;
   c.pauseLabel = printerFeedbackLabel(1, w.paused ? "Resume print" : "Pause print");
@@ -1831,15 +1911,15 @@ static WtControls wtControls(const WtPrint& w) {
 
 static void wtDrawPrimary(const wsm::Rect& row, const WtControls& c) {
   const wsm::Rect b = wtl::primaryDrawRect(row);
-  const bool enabled = c.pauseEnabled;
+  const bool enabled = c.clear || c.pauseEnabled;
   {
-    // The kit's primary Button (the screen's one primary): Pause or Resume, or why it is not available.
+    // The kit's primary Button (the screen's one primary): Clear plate, Pause or Resume, or why it is not available.
     UiLgfxCanvas<lgfx::LovyanGFX> canvas(tft, kWorkshopArchivoFonts, wtKitFontsReleased);
-    ::ui::Button::draw(canvas, ::ui::Rect{b.x, b.y, b.w, b.h}, enabled ? c.pauseLabel : c.pauseReason,
+    ::ui::Button::draw(canvas, ::ui::Rect{b.x, b.y, b.w, b.h}, c.clear ? "Clear plate" : enabled ? c.pauseLabel : c.pauseReason,
                        ::ui::ButtonStyle::Primary, enabled);
     canvas.release();  // the older draws below select their own fonts
   }
-  if (!enabled) return;
+  if (!c.pauseEnabled) return;
   const char* sp = wtSpeedText(c.speedLevel);
   if (!sp || !sp[0]) return;
   const int16_t cy = (int16_t)(b.y + b.h / 2);
@@ -2080,6 +2160,7 @@ static void wtDrawPrinter(bool full) {
     tft.fillRect(s.w - 4, (int16_t)(top + (h - thumb) * scroll / maxS), 2, thumb, OS12V_MUTED);
   }
   uiBottomNav(1, nullptr);
+  wtDrawClear(s);
   wtDrawBanner(s);  // 12.6
   hubMarkFrameDirty();
   g_dirty = false;
@@ -2090,8 +2171,8 @@ static void wtDrawPrinter(bool full) {
 // ---------------------------------------------------------------------------
 
 static uint8_t g_wtWorkshopScroll = 0;
-// 12.4.2: the Local AI tab's overlays: 0 none, 1 Ask, 2 the latest image (12.6: the gallery), 3 approvals (12.6),
-// 4 pairing (12.7), 5 Judge it (26 Oct 2026, lab_judge.cppfrag).
+// The third tab's overlays: 0 none, 4 pairing (12.7), 5 Judge it (26 Oct 2026, lab_judge.cppfrag). 1 to 3 were Ask, the
+// picture gallery and approvals, until 30 Dec 2026.
 static uint8_t g_wtAiOverlay = 0;
 static char g_wtPairCode[7] = {};  // 12.7: the digits typed so far (overlay 4)
 // 31 Oct 2026: which service overlay 4 pairs with: chosen the first time it opens (Pi Hub when nothing is paired, else
@@ -2101,27 +2182,6 @@ static char g_wtPairCode[7] = {};  // 12.7: the digits typed so far (overlay 4)
 static workshop::localai::Backend g_wtPairBackend = workshop::localai::Backend::PiHub;
 static uint32_t g_wtPairSeenSeq = 0;
 static const workshop::localai::Backend kWtPairChoices[wtl::kPairChoices] = {workshop::localai::Backend::PiHub, workshop::localai::Backend::LocalAi};
-static int8_t g_wtApprovalArmed = -1;  // 12.6: row * 2 + (1 approve, 0 reject) waiting for its second tap
-static uint32_t g_wtApprovalArmedAt = 0;
-static const uint32_t kWtImageRedraw = 0xFFFFFFFFUL;
-static uint32_t g_wtImageDrawnKey = kWtImageRedraw;  // what the image overlay last drew (decoding takes ~1 s)
-static uint32_t g_wtImageDrawnAt = 0;
-static const char* const kWtAskIds[6] = {"needs", "running", "health", "today", "next", "weather"};
-static const char* const kWtAskLabels[6] = {"Needs me?", "Running?", "All OK?", "Today?", "Next?", "Weather?"};
-static const char* const kWtAskQuestions[6] = {"Anything need me?", "What's running?", "Is everything OK?",
-                                               "What finished today?", "What's next?", "What's the weather?"};
-
-// 12.4.3: "12 min ago · <what it shows>" for the Latest image row and caption (the words alone when the time is not
-// known).
-static void wtAiImageLine(const WorkshopLocalAiExtras& e, char* out, size_t len) {
-  char ago[24];
-  const time_t now = time(nullptr);
-  workshop::localai::agoText(ago, sizeof(ago), now >= 1700000000 ? (uint32_t)now : 0U, e.imageAt);
-  char pos[12] = "";
-  if (e.imageCount > 1) snprintf(pos, sizeof(pos), "%u/%u · ", (unsigned)(e.imageIndex + 1), (unsigned)e.imageCount);  // 12.6
-  if (ago[0]) snprintf(out, len, "%s%s · %s", pos, ago, e.imageText);
-  else snprintf(out, len, "%s%s", pos, e.imageText);
-}
 
 static uint16_t g_wtTimerMinutes = 0;  // 0 = the first portal preset
 
@@ -2222,28 +2282,9 @@ static void wtWorkshopRow(wtl::ItemId id, const WorkshopInventoryRuntimeSnapshot
       v.valueColor = OS12V_TEXT;
       if (workshopTimerActive()) { v.enabled = false; v.reason = "Cancel the timer to change it"; }
       break;
-    case wtl::ItemId::WsAsk:
-      if (!workshopLocalAiFeedStatus().configured) { v.enabled = false; v.reason = "Set up Local AI first"; break; }
-      strlcpy(v.value, "Needs · today · weather…", sizeof(v.value));
-      break;
-    case wtl::ItemId::WsImage: {
-      const WorkshopLocalAiExtras e = workshopLocalAiFeedExtras();
-      if (!workshopLocalAiFeedStatus().configured) { v.enabled = false; v.reason = "Set up Local AI first"; break; }
-      if (!e.hasImage) { v.enabled = false; v.reason = "No image yet"; break; }
-      wtAiImageLine(e, v.value, sizeof(v.value));
-      break;
-    }
-    case wtl::ItemId::WsApprovals: {  // 12.6
-      const WorkshopLocalAiExtras e = workshopLocalAiFeedExtras();
-      if (!workshopLocalAiFeedStatus().configured) { v.enabled = false; v.reason = "Set up Local AI first"; break; }
-      if (!e.approvalSeq) strlcpy(v.value, "Review", sizeof(v.value));
-      else if (e.approvalTotal) { snprintf(v.value, sizeof(v.value), "%u waiting", (unsigned)e.approvalTotal); v.valueColor = OS12V_AMBER; }
-      else strlcpy(v.value, "None waiting", sizeof(v.value));
-      break;
-    }
     case wtl::ItemId::WsPair: {  // 12.7
       const WorkshopLocalAiFeedStatus ai = workshopLocalAiFeedStatus();
-      if (!ai.configured) { strlcpy(v.value, "Pair with Local AI", sizeof(v.value)); v.valueColor = OS12V_ACCENT; break; }
+      if (!ai.configured) { strlcpy(v.value, "Pair this display", sizeof(v.value)); v.valueColor = OS12V_ACCENT; break; }
       if (!workshop::localai::fresh(millis(), ai.lastSuccessAtMs)) { strlcpy(v.value, ai.lastSuccessAtMs ? "Not answering" : "Connecting", sizeof(v.value)); v.valueColor = OS12V_AMBER; break; }
       strlcpy(v.value, workshopLocalAiFeedExtras().live ? "Connected · live" : "Connected", sizeof(v.value));
       v.valueColor = OS12V_GREEN;
@@ -2256,143 +2297,6 @@ static void wtWorkshopRow(wtl::ItemId id, const WorkshopInventoryRuntimeSnapshot
     default:
       break;
   }
-}
-
-// 12.4.2 Ask: three fixed questions; Local AI answers in a sentence or two (no model, so it is quick).
-static void wtDrawAsk(const wsm::Screen& s) {
-  const WorkshopLocalAiExtras e = workshopLocalAiFeedExtras();
-  tft.fillScreen(OS12V_BG);
-  wtDrawHeader(s, "Ask Local AI", nullptr, OS12V_MUTED, false, 0, 0);
-  wsDrawButton(wtl::askDoneRect(s), "Done", true, false, OS12V_BG);
-  int8_t asked = -1;
-  for (uint8_t i = 0; i < wtl::kAskCount; ++i)
-    if (!strcmp(e.askQuestion, kWtAskIds[i])) asked = (int8_t)i;
-  for (uint8_t i = 0; i < wtl::kAskCount; ++i)
-    wsDrawButton(wtl::askButtonRect(s, i), kWtAskLabels[i], !e.askBusy || asked == (int8_t)i, asked == (int8_t)i, OS12V_BG);
-  const wsm::Rect a = wtl::askAnswerRect(s);
-  tft.fillRoundRect(a.x, a.y, a.w, a.h, 12, OS12V_SURFACE);
-  tft.drawRoundRect(a.x, a.y, a.w, a.h, 12, OS12V_LINE);
-  const int16_t x = (int16_t)(a.x + 16), w = (int16_t)(a.w - 32);
-  if (asked < 0) {
-    wsDrawWrapped("Tap a question. Local AI answers in a sentence or two.", x, (int16_t)(a.y + 16), w, 22, 3, FONT_BODY, OS12V_MUTED, OS12V_SURFACE);
-  } else {
-    uiDrawFit(kWtAskQuestions[asked], x, (int16_t)(a.y + 14), w, FONT_SMALL, TL_DATUM, OS12V_MUTED, OS12V_SURFACE);
-    if (e.askBusy) uiDrawFit("Asking Local AI...", x, (int16_t)(a.y + 38), w, FONT_BODY, TL_DATUM, OS12V_MUTED, OS12V_SURFACE);
-    else wsDrawWrapped(e.askAnswer, x, (int16_t)(a.y + 38), w, 22, (uint8_t)((a.h - 46) / 22), FONT_BODY, e.askOk ? OS12V_TEXT : OS12V_AMBER, OS12V_SURFACE);
-  }
-  uiBottomNav(2, nullptr);
-  wtDrawBanner(s);  // 12.6
-  hubMarkFrameDirty();
-  g_dirty = false;
-}
-
-// 12.4.2 Latest image: Local AI's newest picture, fitted to the screen above a caption; a tap closes it. Decoding a
-// 1024 px JPEG takes about a second, so it is drawn again only when the download changes (or on a change of screen,
-// a capture, or a redraw request at most every 3 s).
-static void wtDrawImage(const wsm::Screen& s, bool full) {
-  WorkshopLocalAiExtras e = workshopLocalAiFeedExtras();
-  // Opened before the first cards came (just after a restart): ask for the picture once they have.
-  if (!e.imageBusy && !e.imageReady && !e.imageStatus[0] && e.hasImage && workshopLocalAiFeedFetchImage()) e = workshopLocalAiFeedExtras();
-  const uint32_t key = e.imageBusy ? kWtImageRedraw - 1 : e.imageSeq;
-  const uint32_t now = millis();
-  if (!full && key == g_wtImageDrawnKey && !(g_dirty && now - g_wtImageDrawnAt > 3000UL)) return;
-  g_wtImageDrawnKey = key;
-  g_wtImageDrawnAt = now;
-  tft.fillScreen(TFT_BLACK);
-  const wsm::Rect area = wtl::imageArea(s), cap = wtl::imageCaption(s);
-  const uint8_t* jpg = nullptr;
-  size_t len = 0;
-  uint16_t w = 0, h = 0;
-  if (!e.imageBusy && workshopLocalAiFeedImage(&jpg, &len) && workshop::localai::jpegSize(jpg, len, w, h)) {
-    const float k = workshop::localai::fitScale(w, h, area.w, area.h);
-    const int dw = (int)(w * k), dh = (int)(h * k);
-    tft.drawJpg(jpg, (uint32_t)len, area.x + (area.w - dw) / 2, area.y + (area.h - dh) / 2, 0, 0, 0, 0, k, k);
-  } else {
-    const char* msg = e.imageBusy ? "Loading the picture..." : (e.imageStatus[0] ? e.imageStatus : "No picture yet.");
-    wsDrawWrapped(msg, (int16_t)(area.x + 24), (int16_t)(area.y + area.h / 2 - 22), (int16_t)(area.w - 48), 22, 2, FONT_BODY,
-                  e.imageBusy ? OS12V_MUTED : OS12V_AMBER, TFT_BLACK);
-  }
-  tft.fillRect(cap.x, cap.y, cap.w, cap.h, OS12V_BG);
-  setFont(tft, FONT_SMALL);
-  const int16_t hintW = (int16_t)(tft.textWidth("Tap to close") + 16);
-  char caption[workshop::localai::kTextLen + 24];
-  wtAiImageLine(e, caption, sizeof(caption));
-  uiDrawFit(caption, (int16_t)(cap.x + 12), (int16_t)(cap.y + cap.h / 2), (int16_t)(cap.w - 24 - hintW), FONT_SMALL, ML_DATUM, OS12V_TEXT, OS12V_BG);
-  uiDrawFit("Tap to close", (int16_t)(cap.right() - 12), (int16_t)(cap.y + cap.h / 2), hintW, FONT_SMALL, MR_DATUM, OS12V_MUTED, OS12V_BG);
-  if (e.imageCount > 1) {  // 12.6: the gallery: tap the left or right edge for the previous or next picture
-    const int16_t mid = (int16_t)(area.y + area.h / 2);
-    for (uint8_t side = 0; side < 2; ++side) {
-      const int16_t cx = side ? (int16_t)(area.right() - 22) : (int16_t)(area.x + 22);
-      tft.fillCircle(cx, mid, 16, OS12V_SURFACE2);
-      tft.drawCircle(cx, mid, 16, OS12V_LINE);
-      if (side) wsDrawChevronRight((int16_t)(cx + 1), mid, OS12V_TEXT);
-      else wsDrawChevronLeft((int16_t)(cx - 1), mid, OS12V_TEXT);
-    }
-  }
-  hubMarkFrameDirty();
-  g_dirty = false;
-}
-
-// 12.6 Approvals: what waits in Local AI. Approve or Reject only where Local AI allows it from here (low risk, by
-// default; never code changes or deploys), each with a second tap to confirm; the rest say to use the phone.
-static void wtDrawApprovals(const wsm::Screen& s) {
-  const WorkshopLocalAiExtras e = workshopLocalAiFeedExtras();
-  if (g_wtApprovalArmed >= 0 && millis() - g_wtApprovalArmedAt > 4000UL) g_wtApprovalArmed = -1;
-  tft.fillScreen(OS12V_BG);
-  char title[32];
-  if (e.approvalTotal > e.approvalCount) snprintf(title, sizeof(title), "Approvals · %u of %u", (unsigned)e.approvalCount, (unsigned)e.approvalTotal);
-  else strlcpy(title, "Approvals", sizeof(title));
-  wtDrawHeader(s, title, nullptr, OS12V_MUTED, false, 0, 0);
-  wsDrawButton(wtl::askDoneRect(s), "Done", true, false, OS12V_BG);
-  workshop::localai::Approval list[workshop::localai::kMaxApprovals];
-  const uint8_t n = workshopLocalAiFeedApprovals(list, workshop::localai::kMaxApprovals);
-  for (uint8_t i = 0; i < n && i < wtl::kApprovalRows; ++i) {
-    const wsm::Rect r = wtl::approvalRowRect(s, i);
-    tft.drawFastHLine(r.x + 4, r.bottom() - 1, r.w - 8, OS12V_LINE);
-    const uint16_t riskColor = !strcmp(list[i].risk, "low") ? OS12V_GREEN : !strcmp(list[i].risk, "high") ? OS12V_RED : OS12V_AMBER;
-    const wsm::Rect a = wtl::approvalApproveRect(s, i), j = wtl::approvalRejectRect(s, i);
-    const int16_t textW = (int16_t)((list[i].decidable ? a.x : j.x) - r.x - 22);
-    tft.fillCircle(r.x + 10, r.y + 16, 4, riskColor);
-    uiDrawFit(list[i].title, (int16_t)(r.x + 22), (int16_t)(r.y + 16), textW, wsFitFont(list[i].title, textW, FONT_BODY, FONT_SMALL), ML_DATUM, OS12V_TEXT, OS12V_BG);
-    char risk[24];
-    snprintf(risk, sizeof(risk), "%s risk", list[i].risk[0] ? list[i].risk : "unknown");
-    uiDrawFit(risk, (int16_t)(r.x + 22), (int16_t)(r.y + 36), textW, FONT_SMALL, ML_DATUM, OS12V_MUTED, OS12V_BG);
-    if (list[i].decidable && !e.approvalsBusy) {
-      const bool armA = g_wtApprovalArmed == (int8_t)(i * 2 + 1), armR = g_wtApprovalArmed == (int8_t)(i * 2);
-      wsDrawButton(a, armA ? "Confirm" : "Approve", true, true, OS12V_BG);
-      wsDrawButton(j, armR ? "Confirm" : "Reject", true, false, OS12V_BG);
-    } else {
-      uiDrawFit(list[i].decidable ? "..." : "On your phone", (int16_t)(r.right() - 8), (int16_t)(r.y + r.h / 2), 120, FONT_SMALL, MR_DATUM, OS12V_MUTED, OS12V_BG);
-    }
-  }
-  if (!n && !(e.approvalsBusy && !e.approvalSeq) && !e.approvalStatus[0]) {
-    // Nothing waits: a calm empty state in the middle, not a lone line at the bottom.
-    const wsm::Rect band = wsm::contentBand(s);
-    const int16_t cx = (int16_t)(band.x + band.w / 2), cy = (int16_t)(band.y + band.h / 2 - 18);
-    tft.fillCircle(cx, cy, 22, OS12V_SURFACE2);
-    tft.drawCircle(cx, cy, 22, OS12V_GREEN);
-    tft.drawLine(cx - 9, cy + 1, cx - 3, cy + 7, OS12V_GREEN);
-    tft.drawLine(cx - 9, cy + 2, cx - 3, cy + 8, OS12V_GREEN);
-    tft.drawLine(cx - 3, cy + 7, cx + 10, cy - 7, OS12V_GREEN);
-    tft.drawLine(cx - 3, cy + 8, cx + 10, cy - 6, OS12V_GREEN);
-    uiDrawFit("Nothing is waiting for you", cx, (int16_t)(cy + 42), (int16_t)(band.w - 32), FONT_BODY, MC_DATUM, OS12V_TEXT, OS12V_BG);
-    uiDrawFit("Local AI's approvals show here.", cx, (int16_t)(cy + 64), (int16_t)(band.w - 32), FONT_SMALL, MC_DATUM, OS12V_MUTED, OS12V_BG);
-    uiBottomNav(2, nullptr);
-    wtDrawBanner(s);
-    hubMarkFrameDirty();
-    g_dirty = false;
-    return;
-  }
-  const wsm::Rect st = wtl::approvalStatusRect(s);
-  const char* status = e.approvalStatus[0] ? e.approvalStatus
-                     : (e.approvalsBusy && !e.approvalSeq) ? "Asking Local AI..."
-                     : n ? (g_wtApprovalArmed >= 0 ? "Tap again to confirm." : "Approve or Reject asks you to tap again.")
-                     : "Nothing is waiting for you.";
-  uiDrawFit(status, (int16_t)(st.x + st.w / 2), (int16_t)(st.y + st.h / 2), st.w, FONT_SMALL, MC_DATUM, n ? OS12V_MUTED : OS12V_GREEN, OS12V_BG);
-  uiBottomNav(2, nullptr);
-  wtDrawBanner(s);
-  hubMarkFrameDirty();
-  g_dirty = false;
 }
 
 // 12.7 Pairing: Local AI shows a 6-digit code (Services › Workshop display › Pair display); type it here.
@@ -2484,14 +2388,6 @@ static void wtOpenPair() {
   setPage(SCREEN_HUB_WORKSHOP);
 }
 
-// 12.6: opens the latest picture (the gallery's first) on the Local AI tab.
-static void wtOpenImage() {
-  workshopLocalAiFeedShowImage(0);
-  g_wtAiOverlay = 2;
-  g_wtImageDrawnKey = kWtImageRedraw;
-  setPage(SCREEN_HUB_WORKSHOP);
-}
-
 // Premium v2 Workshop lead-card hierarchy. The Local AI card remains inside
 // the canonical rowSurface/itemRect geometry; this changes presentation only.
 static void wtDrawWorkshopAiCard(
@@ -2524,7 +2420,7 @@ static void wtDrawWorkshopAiCard(
         tone);
   }
 
-  wtDrawAiRow(row, card, bg);
+  wtDrawAiRow(row, card, bg, nullptr, wtAiCardTap(card) != workshop::localai::CardTap::None);
 }
 
 // Premium v2 Workshop action/state hierarchy. Read-only Info rows deliberately
@@ -2571,9 +2467,7 @@ static void wtDrawWorkshopToolRow(
 static void wtDrawWorkshop(bool full) {
   const wsm::Screen s = wsScreen();
   wtPollMessage();
-  if (g_wtAiOverlay == 1) { wtDrawAsk(s); return; }
-  if (g_wtAiOverlay == 2) { wtDrawImage(s, full); return; }
-  if (g_wtAiOverlay == 3) { wtDrawApprovals(s); return; }
+  (void)full;
   if (g_wtAiOverlay == 4) { wtDrawPair(s); return; }
   if (g_wtAiOverlay == 5) { wtDrawJudge(s); return; }
   const WorkshopInventoryRuntimeSnapshot inv = workshopInventorySnapshot();
@@ -2661,17 +2555,9 @@ static bool wtShowPrinterView(const char* name) {
     g_dirty = true;
     return true;
   }
-  // 12.4.2: "localai-ask" opens the Ask overlay, "localai-ask-needs" (-running, -health; 12.6: -today, -next,
-  // -weather) also asks, "localai-image[-<n>]" opens a picture and (12.6) "localai-approvals" the approvals, so
-  // captures can check them without a touch.
+  // 12.7: "localai-pair" opens the pairing screen, so captures can check it without a touch.
   if (name && strncmp(name, "localai-", 8) == 0) {
-    if (strncmp(name, "localai-image", 13) == 0) {  // 12.6: "localai-image-3" opens the gallery's fourth picture
-      const int index = name[13] == '-' ? atoi(name + 14) : 0;
-      if ((name[13] && name[13] != '-') || index < 0 || index >= workshop::localai::kMaxImages) return false;
-      workshopLocalAiFeedShowImage((uint8_t)index);
-      g_wtAiOverlay = 2;
-      g_wtImageDrawnKey = kWtImageRedraw;
-    } else if (strncmp(name, "localai-pair", 12) == 0) {  // 12.7: "localai-pair-123" also types digits, for captures
+    if (strncmp(name, "localai-pair", 12) == 0) {  // 12.7: "localai-pair-123" also types digits, for captures
       // 31 Oct 2026: "localai-pairhub[-123[-go]]" the same with Pi Hub chosen; "localai-pair..." chooses Local AI.
       const bool piHub = strncmp(name, "localai-pairhub", 15) == 0;
       const char* rest = name + (piHub ? 15 : 12);
@@ -2688,13 +2574,6 @@ static bool wtShowPrinterView(const char* name) {
         if (!workshopLocalAiFeedPair(address, g_wtPairCode, g_wtPairBackend)) return false;
         g_wtPairCode[0] = 0;
       }
-    } else if (strcmp(name, "localai-approvals") == 0) {  // 12.6
-      workshopLocalAiFeedRefreshApprovals();
-      g_wtAiOverlay = 3;
-    } else if (strncmp(name, "localai-ask", 11) == 0) {
-      if (name[11] == '-' && !workshopLocalAiFeedAsk(name + 12)) return false;
-      if (name[11] && name[11] != '-') return false;
-      g_wtAiOverlay = 1;
     } else {
       return false;
     }
@@ -2711,7 +2590,7 @@ static bool wtShowPrinterView(const char* name) {
 }
 
 static void wtTab(uint8_t i) {
-  g_wtAiOverlay = 0;  // 12.4.2: a tab closes the Ask overlay
+  g_wtAiOverlay = 0;  // a tab closes the overlay
   wtHomeIdleForce(false);
   if (i == 0) setPage(SCREEN_HUB_HOME);
   else if (i == 1) setPage(SCREEN_HUB_PRINTER);
@@ -2741,6 +2620,7 @@ static bool wtHomeTouch(int16_t x, int16_t y) {
   if (g_wtBootPreview) { g_wtBootPreview = 0; g_dirty = true; return true; }  // a tap ends the splash preview
   if (wtBannerTouch(x, y)) return true;  // 12.6
   g_ambientActive = false;
+  if (wtl::clearShown(g_wtClear)) return wtClearTouch(s, x, y);
   const WtPrint w = wtPrint();
   if (wtHomeIdle(w)) {
     const wtl::ViewSpec& v = wtl::view(wtl::View::HomeIdle);
@@ -2762,7 +2642,7 @@ static bool wtHomeTouch(int16_t x, int16_t y) {
     }
     else if (id == wtl::ItemId::HomePrinterRow) {
       wtHomeIdleForce(false);
-      if (workshopPlatformState().configuredPrinterCount > 0) setPage(SCREEN_HUB_PRINTER);
+      if (workshopPlatformState().configuredPrinterCount > 0) wtOpenPrinter();
       else wsOpenFrom(wsm::PageId::LocalPortal, 0);
       wsClick();
     } else if (id == wtl::ItemId::WsTimer) {
@@ -2787,9 +2667,8 @@ static bool wtHomeTouch(int16_t x, int16_t y) {
   if (h.kind != wtl::HitKind::Item) return true;
   const wtl::ItemId id = wtl::view(wtl::View::Home).items[h.index].id;
   if (id == wtl::ItemId::HomeCard) {
-    if (w.failedActive) {
-      wtDismissFailedAlert();
-      wsToast("Alert cleared");
+    if (wtHomeCardClears(w)) {
+      wtl::clearAsk(g_wtClear, millis());
       wsClick();
       g_dirty = true;
       return true;
@@ -2818,7 +2697,8 @@ static wsm::Rect wtStopTouchRect() {
 
 // True (with the drawn button) while a valid Stop hold is in progress.
 static bool wtStopHoldTrack(int16_t x, int16_t y, wsm::Rect& drawn) {
-  const bool onPage = getScreenState() == SCREEN_HUB_PRINTER && wtPrinterView() == wtl::View::PrinterControl;
+  const bool onPage = getScreenState() == SCREEN_HUB_PRINTER && wtPrinterView() == wtl::View::PrinterControl &&
+                      !wtl::clearShown(g_wtClear);  // Stop is under the question then
   const WtPrint w = wtPrint();
   const bool on = onPage && wtControls(w).stopEnabled && wtStopTouchRect().contains(x, y);
   if (!g_wtStopHoldStarted) { g_wtStopHoldStarted = true; g_wtStopHoldValid = on; }
@@ -2842,6 +2722,7 @@ static bool wtPrinterTouch(int16_t x, int16_t y, bool longPress) {
   const bool stopHeld = wtStopHoldConsume();
   if (wtBannerTouch(x, y)) return true;  // 12.6
   const wsm::Screen s = wsScreen();
+  if (wtl::clearShown(g_wtClear)) return wtClearTouch(s, x, y);
   const wtl::View id = wtPrinterView();
   const wtl::ViewSpec& v = wtl::view(id);
   const WtPrint w = wtPrint();
@@ -2879,6 +2760,7 @@ static bool wtPrinterTouch(int16_t x, int16_t y, bool longPress) {
   using workshop::platform::CommandResult;
   switch (item) {
     case wtl::ItemId::ControlPrimary:
+      if (c.clear) { wtl::clearAsk(g_wtClear, millis()); wsClick(); return true; }
       if (!c.pauseEnabled) { wsToast(c.pauseReason); return true; }
       if (workshopPlatformDispatchPrinterCommand(slot, w.paused ? workshop::platform::PrinterCommand::Resume : workshop::platform::PrinterCommand::Pause, false) ==
           CommandResult::Accepted) {
@@ -2923,84 +2805,40 @@ static bool wtPrinterTouch(int16_t x, int16_t y, bool longPress) {
 
 // ---- Workshop touch ----
 
-// 12.4.2: the Ask overlay's tab bar, Done and question buttons; a tap anywhere closes the picture.
+// The pairing screen: the tab bar, Done, which service, and the keypad.
 static bool wtAiOverlayTouch(const wsm::Screen& s, int16_t x, int16_t y) {
-  if (g_wtAiOverlay == 2) {
-    // 12.6: the gallery: the left or right third goes to the previous or next picture; the middle closes it.
-    const WorkshopLocalAiExtras e = workshopLocalAiFeedExtras();
-    if (e.imageCount > 1 && !e.imageBusy && (x < s.w / 3 || x > s.w * 2 / 3)) {
-      const uint8_t next = (uint8_t)((e.imageIndex + (x > s.w / 2 ? 1 : e.imageCount - 1)) % e.imageCount);
-      if (workshopLocalAiFeedShowImage(next)) { g_wtImageDrawnKey = kWtImageRedraw; wsClick(); }
-      return true;
-    }
-    g_wtAiOverlay = 0;
-    wsClick();
-    return true;
-  }
   for (uint8_t i = 0; i < wsm::kTabCount; ++i)
     if (wsm::tabTouchRect(s, i).contains(x, y)) { wtTab(i); return true; }
   if (wtl::askDoneTouch(s).contains(x, y)) { g_wtAiOverlay = 0; wsClick(); return true; }
-  if (g_wtAiOverlay == 4) {  // 12.7: the pairing keypad
-    const WorkshopLocalAiExtras e = workshopLocalAiFeedExtras();
-    for (uint8_t i = 0; i < wtl::kPairChoices; ++i) {
-      if (wtl::pairChoiceRect(s, i).contains(x, y)) {  // 31 Oct 2026: Pi Hub or Local AI; a new choice starts the code again
-        if (e.pairBusy) return true;
-        if (kWtPairChoices[i] != g_wtPairBackend) {
-          wtPairChoose(kWtPairChoices[i]);
-          g_wtPairCode[0] = 0;
-        }
-        wsClick();
-        g_dirty = true;
-        return true;
-      }
-    }
-    for (uint8_t i = 0; i < wtl::kPairKeys; ++i) {
-      if (!wtl::pairKeyRect(s, i).contains(x, y)) continue;
+  const WorkshopLocalAiExtras e = workshopLocalAiFeedExtras();
+  for (uint8_t i = 0; i < wtl::kPairChoices; ++i) {
+    if (wtl::pairChoiceRect(s, i).contains(x, y)) {  // 31 Oct 2026: Pi Hub or Local AI; a new choice starts the code again
       if (e.pairBusy) return true;
-      const size_t len = strlen(g_wtPairCode);
-      if (i == 9) { if (len) g_wtPairCode[len - 1] = 0; }
-      else if (i == 11) {
-        if (len != 6) return true;
-        char address[16];
-        wtPairAddress(address, sizeof(address));
-        if (!workshopLocalAiFeedPair(address, g_wtPairCode, g_wtPairBackend)) { wsToast("Could not start pairing"); return true; }
+      if (kWtPairChoices[i] != g_wtPairBackend) {
+        wtPairChoose(kWtPairChoices[i]);
         g_wtPairCode[0] = 0;
-      } else if (len < 6) {
-        g_wtPairCode[len] = (char)(i == 10 ? '0' : '1' + i);
-        g_wtPairCode[len + 1] = 0;
       }
       wsClick();
       g_dirty = true;
       return true;
     }
-    return true;
   }
-  if (g_wtAiOverlay == 3) {  // 12.6: approvals, each decided with a second tap
-    workshop::localai::Approval list[workshop::localai::kMaxApprovals];
-    const uint8_t n = workshopLocalAiFeedApprovals(list, workshop::localai::kMaxApprovals);
-    for (uint8_t i = 0; i < n && i < wtl::kApprovalRows; ++i) {
-      const bool onA = wtl::approvalApproveRect(s, i).contains(x, y), onR = wtl::approvalRejectRect(s, i).contains(x, y);
-      if (!onA && !onR) continue;
-      if (!list[i].decidable) { wsToast("Decide this one on your phone"); return true; }
-      const int8_t which = (int8_t)(i * 2 + (onA ? 1 : 0));
-      if (g_wtApprovalArmed == which && millis() - g_wtApprovalArmedAt <= 4000UL) {
-        g_wtApprovalArmed = -1;
-        if (workshopLocalAiFeedDecide(list[i].id, onA)) wsClick();
-        else wsToast("Local AI is busy; try again");
-      } else {
-        g_wtApprovalArmed = which;
-        g_wtApprovalArmedAt = millis();
-        wsClick();
-      }
-      g_dirty = true;
-      return true;
+  for (uint8_t i = 0; i < wtl::kPairKeys; ++i) {
+    if (!wtl::pairKeyRect(s, i).contains(x, y)) continue;
+    if (e.pairBusy) return true;
+    const size_t len = strlen(g_wtPairCode);
+    if (i == 9) { if (len) g_wtPairCode[len - 1] = 0; }
+    else if (i == 11) {
+      if (len != 6) return true;
+      char address[16];
+      wtPairAddress(address, sizeof(address));
+      if (!workshopLocalAiFeedPair(address, g_wtPairCode, g_wtPairBackend)) { wsToast("Could not start pairing"); return true; }
+      g_wtPairCode[0] = 0;
+    } else if (len < 6) {
+      g_wtPairCode[len] = (char)(i == 10 ? '0' : '1' + i);
+      g_wtPairCode[len + 1] = 0;
     }
-    return true;
-  }
-  for (uint8_t i = 0; i < wtl::kAskCount; ++i) {
-    if (!wtl::askButtonRect(s, i).contains(x, y)) continue;
-    if (workshopLocalAiFeedAsk(kWtAskIds[i])) wsClick();
-    else wsToast(workshopLocalAiFeedExtras().askBusy ? "Still answering the last question" : "Local AI is not set up");
+    wsClick();
     g_dirty = true;
     return true;
   }
@@ -3034,19 +2872,13 @@ static bool wtWorkshopTouch(int16_t x, int16_t y) {
   }
   const wtl::ItemSpec& it = wtl::item(v, h.index, aiCount);
   if (it.id == wtl::ItemId::WsAiCard) {
-    // 12.4.3: a card opens Ask with its question asked (Needs you -> what needs me, Working on -> what's running,
-    // a watchdog finding -> is everything OK). Without cards, the row says why; Ask can't help then.
     const workshop::localai::Card c = wtAiCard(wtl::headIndex(v, h.index, aiCount));
-    if (workshop::localai::isJudgeCard(c)) { wtJudgeOpen(c, false); wsClick(); return true; }  // 26 Oct 2026: Judge it
-    if (!strcmp(c.kind, "playing") && workshopLocalAiFeedExtras().hasImage) { wtOpenImage(); wsClick(); return true; }  // 12.8: its poster
-    if (!strcmp(c.kind, "status")) {
-      if (!workshopLocalAiFeedStatus().configured) { wtOpenPair(); wsClick(); return true; }  // 12.7: not set up: pair
-      wsToast(c.text);
-      return true;
+    switch (wtAiCardTap(c)) {
+      case workshop::localai::CardTap::Judge: wtJudgeOpen(c, false); break;
+      case workshop::localai::CardTap::Pair: wtOpenPair(); break;
+      case workshop::localai::CardTap::Printer: wtOpenPrinter(); break;
+      default: return true;
     }
-    const char* q = workshop::localai::askFor(c);  // 12.6: the question Local AI gave the card
-    if (q) workshopLocalAiFeedAsk(q);
-    g_wtAiOverlay = 1;
     wsClick();
     return true;
   }
@@ -3078,22 +2910,8 @@ static bool wtWorkshopTouch(int16_t x, int16_t y) {
       wtStepTimer(h.part == wsm::Part::Minus ? -1 : 1);
       wsClick();
       return true;
-    case wtl::ItemId::WsAsk:
-      g_wtAiOverlay = 1;
-      wsClick();
-      return true;
-    case wtl::ItemId::WsImage:
-      wtOpenImage();  // the newest; instant when it was fetched in the background
-      wsClick();
-      return true;
     case wtl::ItemId::WsPair:  // 12.7
       wtOpenPair();
-      wsClick();
-      return true;
-    case wtl::ItemId::WsApprovals:  // 12.6
-      workshopLocalAiFeedRefreshApprovals();
-      g_wtApprovalArmed = -1;
-      g_wtAiOverlay = 3;
       wsClick();
       return true;
     default:
@@ -3115,6 +2933,8 @@ static bool hubPressRect(int16_t x, int16_t y, wsm::Rect& out) {
       wtl::bannerRect(wsScreen()).contains(x, y)) { out = wtl::bannerRect(wsScreen()); return true; }  // 12.6
   if (cur == SCREEN_HUB_MORE || cur == SCREEN_HUB_SYSTEM || cur == SCREEN_HUB_CUSTOM) return wsMorePressRect(x, y, out);
   const wsm::Screen s = wsScreen();
+  if ((cur == SCREEN_HUB_PRINTER || (cur == SCREEN_HUB_HOME && !wtCalmShown())) && wtl::clearShown(g_wtClear))
+    return wtClearPressRect(s, x, y, out);
   wtl::View id = wtl::View::Home;
   uint8_t count = 0, scroll = 0;
   const WtPrint w = wtPrint();
@@ -3131,31 +2951,12 @@ static bool hubPressRect(int16_t x, int16_t y, wsm::Rect& out) {
     }
     scroll = g_wtPrinterScroll;
   } else if (cur == SCREEN_HUB_WORKSHOP) {
-    if (g_wtAiOverlay == 2) return false;  // the picture: no targets, a tap anywhere closes it
     if (g_wtAiOverlay == 5) return wtJudgePressRect(s, x, y, out);  // 26 Oct 2026: Judge it
     if (g_wtAiOverlay == 4) {  // 12.7: the keypad, Done and the tabs; 31 Oct 2026: the Pi Hub / Local AI choice
       for (uint8_t i = 0; i < wtl::kPairChoices; ++i)
         if (wtl::pairChoiceRect(s, i).contains(x, y)) { out = wtl::pairChoiceRect(s, i); return true; }
       for (uint8_t i = 0; i < wtl::kPairKeys; ++i)
         if (wtl::pairKeyRect(s, i).contains(x, y)) { out = wtl::pairKeyRect(s, i); return true; }
-      if (wtl::askDoneTouch(s).contains(x, y)) { out = wtl::askDoneRect(s); return true; }
-      for (uint8_t i = 0; i < wsm::kTabCount; ++i)
-        if (wsm::tabTouchRect(s, i).contains(x, y)) { out = wsm::tabRect(s, i); return true; }
-      return false;
-    }
-    if (g_wtAiOverlay == 3) {  // 12.6: approvals: Done, the buttons and the tabs
-      for (uint8_t i = 0; i < wtl::kApprovalRows; ++i) {
-        if (wtl::approvalApproveRect(s, i).contains(x, y)) { out = wtl::approvalApproveRect(s, i); return true; }
-        if (wtl::approvalRejectRect(s, i).contains(x, y)) { out = wtl::approvalRejectRect(s, i); return true; }
-      }
-      if (wtl::askDoneTouch(s).contains(x, y)) { out = wtl::askDoneRect(s); return true; }
-      for (uint8_t i = 0; i < wsm::kTabCount; ++i)
-        if (wsm::tabTouchRect(s, i).contains(x, y)) { out = wsm::tabRect(s, i); return true; }
-      return false;
-    }
-    if (g_wtAiOverlay == 1) {
-      for (uint8_t i = 0; i < wtl::kAskCount; ++i)
-        if (wtl::askButtonRect(s, i).contains(x, y)) { out = wtl::askButtonRect(s, i); return true; }
       if (wtl::askDoneTouch(s).contains(x, y)) { out = wtl::askDoneRect(s); return true; }
       for (uint8_t i = 0; i < wsm::kTabCount; ++i)
         if (wsm::tabTouchRect(s, i).contains(x, y)) { out = wsm::tabRect(s, i); return true; }
@@ -3187,9 +2988,11 @@ static bool hubPressRect(int16_t x, int16_t y, wsm::Rect& out) {
       if (!wtl::itemInteractive(it) || it.kind == wtl::ItemKind::Hold) return false;
       if (id == wtl::View::PrinterControl) {
         const WtControls c = wtControls(w);
-        if (it.id == wtl::ItemId::ControlPrimary && !c.pauseEnabled) return false;
+        if (it.id == wtl::ItemId::ControlPrimary && !c.clear && !c.pauseEnabled) return false;
         if (it.id == wtl::ItemId::ControlLight && !c.lightEnabled) return false;
         if (it.id == wtl::ItemId::ControlPower && !c.powerEnabled) return false;
+      } else if (it.id == wtl::ItemId::WsAiCard) {
+        if (wtAiCardTap(wtAiCard(wtl::headIndex(v, h.index, count))) == workshop::localai::CardTap::None) return false;
       } else if (cur == SCREEN_HUB_WORKSHOP) {
         WsRowView row;
         wtWorkshopRow(it.id, workshopInventorySnapshot(), row);

@@ -11,7 +11,7 @@ Pause/Resume row and the tab bar, Back hands display ownership back to the
 frame buffer before stopping the session, and the chrome is only redrawn when
 it changes. This overlay:
 
-- names the row and page "X2D camera",
+- names the row and page "Printer camera",
 - makes a refused on-device start audible (the page already says so),
 - makes /hub/frame.ppm capture the camera frame. The viewer draws straight to
   the panel, which is not readable on the WS350, so the capture composes the
@@ -33,9 +33,9 @@ from scripts.smart_home_patch_utils import PatchError
 
 
 ROW_LABEL_OLD = '{RowId::VideoTestNav, RowKind::Nav, "Video test", PageId::VideoTest}'
-ROW_LABEL_NEW = '{RowId::VideoTestNav, RowKind::Nav, "X2D camera", PageId::VideoTest}'
+ROW_LABEL_NEW = '{RowId::VideoTestNav, RowKind::Nav, "Printer camera", PageId::VideoTest}'
 PAGE_TITLE_OLD = 'PageLayout::Video, "Video test",'
-PAGE_TITLE_NEW = 'PageLayout::Video, "X2D camera",'
+PAGE_TITLE_NEW = 'PageLayout::Video, "Printer camera",'
 
 LAUNCH_OLD = 'if(!media.playMjpeg("x2d-bridge",millis()))g_wsVideoStartFailed=true;'
 LAUNCH_NEW = 'if(!media.playMjpeg("x2d-bridge",millis())){g_wsVideoStartFailed=true;buzzerPlay(BUZZ_ERROR);}'
@@ -57,11 +57,11 @@ CAPTURE_NEW = """  g_wsCaptureCompose = false;
     g_hubFramePrimed = false;
   }
 """
-# 12.3.7 Printer > Camera: on this build the camera is the Mac bridge.
+# 12.3.7 Printer > Camera: on this build the camera is the bridge on the Pi (the MacBook's as its backup).
 CAMERA_SOURCE_OLD = 'static const char kWsCameraSource[] = "printer-camera";'
 CAMERA_SOURCE_NEW = 'static const char kWsCameraSource[] = "x2d-bridge";'
 CAMERA_HINT_OLD = '"The printer needs LAN mode and its access code."'
-CAMERA_HINT_NEW = '"Open the X2D Live View in Bambu Studio on the Mac."'
+CAMERA_HINT_NEW = '"Check LAN Only Liveview on the printer."'
 
 CAPTURE_DECLARATION = "namespace workshop { namespace media { bool x2dRedrawLastFrame(); } }\n\n"
 CAPTURE_SIGNATURE = "bool smartHubCapturePrepare(uint16_t* width, uint16_t* height) {"

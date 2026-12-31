@@ -7,14 +7,13 @@
 // "spiffs" partition (NVS is nearly full on the WS350: a 600-byte CA did not fit), and are never sent back by the
 // portal.
 //
-// 12.4.2: the same task answers the Local AI tab's ask buttons (GET /api/display/ask) and downloads the feed's latest
-// image (a JPEG, into PSRAM), one request at a time.
-//
-// 12.6 (Local AI feed v2, LocalAI docs/WORKSHOP-DISPLAY.md): cards carry id/at/ask; the last 6 pictures; messages
-// (a banner, a chime, one action) that the UI takes one at a time; approvals listed and, when Local AI allows,
-// decided; a heartbeat every 5 minutes; and, while nothing else is waiting, a long poll (GET /api/display/events)
-// that brings news in about 2 s. The long poll gives way at once to a question, a picture or an approval. Still one
+// 12.6 (feed v2, LocalAI docs/WORKSHOP-DISPLAY.md): cards carry id/at/ask; messages (a banner, a chime, one action) that
+// the UI takes one at a time; a heartbeat every 5 minutes; and, while nothing else is waiting, a long poll
+// (GET /api/display/events) that brings news in about 2 s and gives way at once to anything a person waits for. One
 // request at a time: the jobs below, in that order of priority.
+//
+// 30 Dec 2026: Ask, approvals and the picture gallery are gone: the touchscreen is for printing, and Pi Hub's feed
+// carries none of them.
 //
 // 12.7: pairing from the touchscreen (LocalAI docs/WORKSHOP-DISPLAY.md › Pairing): Local AI's CA over plain HTTP, then
 // the 6-digit code over HTTPS pinned to it, for a new display key; the settings are saved as by the portal.
@@ -81,18 +80,15 @@ std::uint32_t g_nextAtMs = 0;
 bool g_taskActive = false;
 
 // Jobs for the one task, highest priority first.
-enum class Job : std::uint8_t { Pair, Ask, Decide, LabVerdict, LabJudge, Clear, Approvals, Image, Feed, Heartbeat, Events };
+enum class Job : std::uint8_t { Pair, LabVerdict, LabJudge, Clear, Feed, Heartbeat, Events };
 char g_pairAddress[16] = {};
 char g_pairCode[8] = {};
 lai::Backend g_pairBackend = lai::Backend::LocalAi;
 WorkshopLocalAiExtras g_extras;
-char g_askPending[12] = {};
-bool g_imagePending = false;
 bool g_feedNow = false;               // the long poll saw news
-bool g_approvalsPending = false;
-char g_decideId[40] = {};
-bool g_decideApprove = false;
-bool g_clearPending = false;          // Clear plate, through Local AI to Bambuddy
+bool g_clearPending = false;          // Clear plate, through the paired service to Bambuddy
+WorkshopLocalAiClear g_clear;
+std::uint32_t g_clearedAtMs = 0;      // when the last one worked (0: none)
 // 26 Oct 2026: Judge it. The sheet is written by the task only while judgeBusy, and read by the UI only when not.
 char g_judgeRun[16] = {};
 bool g_judgeLoadPending = false;
@@ -109,24 +105,15 @@ char* bigBuffer(char*& p, size_t n) {
 bool g_verdictPending = false;
 char g_verdictId[20] = {};            // the request id in g_verdictBody
 int g_lastCode = 0;                   // the last answer's HTTP status (the task's, one request at a time)
+bool g_requestSent = false;           // whether that request left the display (it may have worked without an answer)
 std::uint32_t g_nextBeatAtMs = 0;
 std::uint32_t g_eventsPauseUntilMs = 0;  // after a failed long poll (older Local AI: 404), wait before the next
 char g_sig[24] = {};                  // what the long poll compares
-
-// The pictures (feed v2 `images`, or the image card).
-struct Picture { char path[lai::kImagePathLen]; char title[lai::kTextLen]; std::uint32_t at; };
-Picture g_pictures[lai::kMaxImages];
-char g_imageWant[lai::kImagePathLen] = {};    // the one the UI asked for
-char g_imageLoaded[lai::kImagePathLen] = {};  // the one in g_image (not downloaded again)
-std::uint8_t* g_image = nullptr;   // PSRAM, kMaxImageBytes
-std::size_t g_imageLen = 0;
 
 // Messages waiting for the UI, oldest first.
 lai::Message g_messages[lai::kMaxMessages];
 std::uint8_t g_messageCount = 0;
 std::uint64_t g_lastSeq = 0;  // the newest message taken from the feed
-
-lai::Approval g_approvals[lai::kMaxApprovals];
 
 void copyText(char* out, size_t len, const char* in) {
     if (!out || !len) return;
@@ -167,7 +154,7 @@ const char* requestLabel() { return lai::backendInfo(g_requestBackend).label; }
 // The long poll gives way to anything the person is waiting for.
 bool somethingWaits() {
     portENTER_CRITICAL(&g_mux);
-    const bool waits = g_askPending[0] || g_imagePending || g_approvalsPending || g_decideId[0] || g_judgeLoadPending || g_verdictPending;
+    const bool waits = g_judgeLoadPending || g_verdictPending || g_clearPending;
     portEXIT_CRITICAL(&g_mux);
     return waits;
 }
@@ -186,6 +173,7 @@ bool openRequestTo(WiFiClientSecure& client, lai::Backend backend, const char* a
     g_requestBackend = backend;
     contentLength = 0;
     g_lastCode = 0;
+    g_requestSent = false;
     if (contentType && contentTypeLen) contentType[0] = 0;
     if (WiFi.status() != WL_CONNECTED) { copyText(error, errorLen, "Waiting for Wi-Fi."); if (key) memset(key, 0, 56); return false; }
     IPAddress ip;
@@ -197,6 +185,7 @@ bool openRequestTo(WiFiClientSecure& client, lai::Backend backend, const char* a
         return false;
     }
     const size_t bodyLen = body ? strlen(body) : 0;
+    g_requestSent = true;
     client.printf("%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Workshop-Display/12 ESP32HTTPClient\r\n"
                   "Accept: %s\r\nConnection: close\r\n", method, path, name, accept);
     if (key) { client.printf("%s: %s\r\n", info.keyHeader, key); memset(key, 0, 56); }
@@ -235,11 +224,13 @@ bool openRequestTo(WiFiClientSecure& client, lai::Backend backend, const char* a
             JsonDocument filter;
             filter["error"] = true;
             filter["detail"] = true;  // 31 Oct 2026: Pi Hub (FastAPI) says why in `detail`
+            filter["say"] = true;     // and in `say` when Bambuddy didn't take Clear plate
             JsonDocument why;
             if (!deserializeJson(why, client, DeserializationOption::Filter(filter), DeserializationOption::NestingLimit(4))) {
                 // `error` first; else `detail` when it is a string (FastAPI's 422 `detail` is a list: ignored).
                 const char* words = why["error"] | "";
                 if (!words[0]) words = why["detail"] | "";
+                if (!words[0]) words = why["say"] | "";
                 if (words[0]) lai::copyUtf8(error, errorLen, words);
             }
         }
@@ -265,11 +256,6 @@ bool openRequest(WiFiClientSecure& client, const char* method, const char* path,
                          contentTypeLen, error, errorLen, waitMs, yieldToPerson);
 }
 
-bool openGet(WiFiClientSecure& client, const char* path, const char* accept, size_t& contentLength, char* contentType,
-             size_t contentTypeLen, char* error, size_t errorLen) {
-    return openRequest(client, "GET", path, accept, nullptr, contentLength, contentType, contentTypeLen, error, errorLen);
-}
-
 // A small JSON answer into `doc`.
 bool getJson(const char* method, const char* path, const char* body, JsonDocument& doc, char* error, size_t errorLen,
              std::uint32_t waitMs = 8000UL, bool yieldToPerson = false) {
@@ -291,8 +277,6 @@ struct FeedResult {
     bool needsFromPi;
     std::uint16_t needsTotal;  // the feed's needsCount: Pi Hub's whole list (0: not said)
     std::int8_t aiAvailable;   // 31 Oct 2026: the feed's ai.available (-1 not said)
-    Picture pictures[lai::kMaxImages];
-    std::uint8_t pictureCount;
     lai::Message messages[lai::kMaxMessages];
     std::uint8_t messageCount;
     std::uint64_t newestSeq;
@@ -302,7 +286,6 @@ bool fetch(FeedResult& r, char* error, size_t errorLen) {
     memset(&r, 0, sizeof(r));
     JsonDocument doc;
     if (!getJson("GET", "/api/display/feed", nullptr, doc, error, errorLen)) return false;
-    Picture fromCard{};
     // 31 Oct 2026: the cards kept are lai::keepCards's (the ones the screen draws, in feed order, at most kMaxCards);
     // the kinds are read from the first kMaxFeedCards entries.
     constexpr std::uint8_t kMaxFeedCards = 32;
@@ -312,11 +295,6 @@ bool fetch(FeedResult& r, char* error, size_t errorLen) {
     for (JsonObject c : cards) {
         const char* kind = c["kind"] | "";
         if (feedCount < kMaxFeedCards) kinds[feedCount++] = kind;
-        if (!strcmp(kind, "image") && !fromCard.path[0] && lai::validImagePath(c["imageUrl"] | "")) {
-            copyText(fromCard.path, sizeof(fromCard.path), c["imageUrl"] | "");
-            copyText(fromCard.title, sizeof(fromCard.title), c["text"] | "");
-            fromCard.at = c["at"] | 0U;
-        }
     }
     std::uint8_t keep[lai::kMaxCards];
     const std::uint8_t kept = lai::keepCards(kinds, feedCount, keep);
@@ -348,15 +326,6 @@ bool fetch(FeedResult& r, char* error, size_t errorLen) {
         if (!title[0]) continue;
         lai::setNeed(r.needs[r.needCount++], n["id"] | "", lai::toneFrom(n["tone"] | ""), title, n["detail"] | "", n["source"] | "");
     }
-    // The gallery (feed v2), else the image card alone (Local AI before v2).
-    for (JsonObject i : doc["images"].as<JsonArray>()) {
-        if (r.pictureCount >= lai::kMaxImages || !lai::validImagePath(i["imageUrl"] | "")) continue;
-        Picture& p = r.pictures[r.pictureCount++];
-        copyText(p.path, sizeof(p.path), i["imageUrl"] | "");
-        copyText(p.title, sizeof(p.title), i["title"] | "");
-        p.at = i["at"] | 0U;
-    }
-    if (!r.pictureCount && fromCard.path[0]) r.pictures[r.pictureCount++] = fromCard;
     // Messages newer than the last one taken (just after a restart, only the last 2 minutes').
     const time_t now = time(nullptr);
     const std::uint32_t nowEpoch = now >= 1700000000 ? (std::uint32_t)now : 0U;
@@ -388,105 +357,8 @@ bool fetch(FeedResult& r, char* error, size_t errorLen) {
     return true;
 }
 
-bool ask(const char* question, char* answer, size_t answerLen) {
-    char path[48];
-    snprintf(path, sizeof(path), "/api/display/ask?q=%s", question);
-    JsonDocument doc;
-    if (!getJson("GET", path, nullptr, doc, answer, answerLen)) return false;
-    const char* text = doc["answer"] | "";
-    if (!text[0]) { snprintf(answer, answerLen, "%s's answer was not valid.", requestLabel()); return false; }
-    copyText(answer, answerLen, text);
-    return true;
-}
-
-// Reads the JPEG into g_image (the UI doesn't touch it while imageBusy).
-bool downloadImage(const char* path, char* error, size_t errorLen) {
-    g_imageLen = 0;
-    if (!g_image) g_image = static_cast<std::uint8_t*>(ps_malloc(lai::kMaxImageBytes));
-    if (!g_image) { copyText(error, errorLen, "No memory for the picture."); return false; }
-    WiFiClientSecure client;
-    size_t contentLength = 0;
-    char type[40];
-    if (!openGet(client, path, "image/jpeg", contentLength, type, sizeof(type), error, errorLen)) return false;
-    if (strncmp(type, "image/jpeg", 10) != 0) { snprintf(error, errorLen, "%s sent a picture the display can't draw.", requestLabel()); client.stop(); return false; }
-    // Caddy answers HTTP/1.0 without a length (the body ends when the connection closes): then read to the end.
-    if (contentLength > lai::kMaxImageBytes) { copyText(error, errorLen, "The picture is too large for the display."); client.stop(); return false; }
-    const size_t limit = contentLength ? contentLength : lai::kMaxImageBytes;
-    std::uint32_t lastByteAt = millis();
-    size_t got = 0;
-    bool tooLarge = false;
-    while (millis() - lastByteAt < 10000UL) {
-        if (contentLength && got >= contentLength) break;
-        const int avail = client.available();
-        if (avail <= 0) {
-            if (!client.connected()) break;
-            delay(5);
-            continue;
-        }
-        if (got >= limit) { tooLarge = true; break; }
-        const size_t want = limit - got < (size_t)avail ? limit - got : (size_t)avail;
-        const int n = client.read(g_image + got, want);
-        if (n > 0) { got += (size_t)n; lastByteAt = millis(); }
-    }
-    client.stop();
-    if (tooLarge) { copyText(error, errorLen, "The picture is too large for the display."); return false; }
-    std::uint16_t w = 0, h = 0;
-    // A whole JPEG ends with EOI (FF D9): without a length this is how a cut-off download shows.
-    if (got < 4 || (contentLength && got != contentLength) || g_image[got - 2] != 0xFF || g_image[got - 1] != 0xD9) { copyText(error, errorLen, "The picture didn't finish downloading."); return false; }
-    if (!lai::jpegSize(g_image, got, w, h)) { copyText(error, errorLen, "The picture is not a JPEG the display can draw."); return false; }
-    g_imageLen = got;
-    return true;
-}
-
 void finishJob() {
     g_taskActive = false;  // with g_mux held
-}
-
-void runAsk() {
-    char question[12], answer[lai::kAnswerLen];
-    portENTER_CRITICAL(&g_mux);
-    copyText(question, sizeof(question), g_askPending);
-    g_askPending[0] = 0;
-    portEXIT_CRITICAL(&g_mux);
-    const bool ok = ask(question, answer, sizeof(answer));
-    portENTER_CRITICAL(&g_mux);
-    g_extras.askOk = ok;
-    copyText(g_extras.askAnswer, sizeof(g_extras.askAnswer), answer);
-    ++g_extras.askSeq;
-    g_extras.askBusy = false;
-    finishJob();
-    portEXIT_CRITICAL(&g_mux);
-}
-
-void runImage() {
-    char path[lai::kImagePathLen], error[96] = {};
-    portENTER_CRITICAL(&g_mux);
-    copyText(path, sizeof(path), g_imageWant);
-    g_imagePending = false;
-    const std::uint32_t generation = g_generation;
-    portEXIT_CRITICAL(&g_mux);
-    bool ok = path[0] && downloadImage(path, error, sizeof(error));
-    if (!path[0]) snprintf(error, sizeof(error), "%s has no image yet.", labelNow());
-    portENTER_CRITICAL(&g_mux);
-    // 31 Oct 2026: settings changed while it downloaded: the picture is not this connection's.
-    if (generation != g_generation) { ok = false; error[0] = 0; }
-    copyText(g_imageLoaded, sizeof(g_imageLoaded), ok ? path : "");
-    g_extras.imageReady = ok;
-    copyText(g_extras.imageStatus, sizeof(g_extras.imageStatus), ok ? "" : error);
-    ++g_extras.imageSeq;
-    g_extras.imageBusy = false;
-    finishJob();
-    portEXIT_CRITICAL(&g_mux);
-}
-
-// Picks picture `i` of the gallery for the UI (and the download), with g_mux held.
-void selectPictureLocked(std::uint8_t i) {
-    if (i >= g_extras.imageCount) i = 0;
-    g_extras.imageIndex = i;
-    const Picture& p = g_pictures[i];
-    copyText(g_imageWant, sizeof(g_imageWant), p.path);
-    copyText(g_extras.imageText, sizeof(g_extras.imageText), p.title);
-    g_extras.imageAt = p.at;
 }
 
 void runFeed(std::uint32_t generation) {
@@ -508,22 +380,6 @@ void runFeed(std::uint32_t generation) {
             g_snap.lastSuccessAtMs = now;
             g_snap.failures = 0;
             snprintf(g_snap.status, sizeof(g_snap.status), "%s cards are current.", lai::backendInfo(g_backend).label);
-            // The gallery: keep showing the picture the UI is on when it is still there.
-            char current[lai::kImagePathLen];
-            copyText(current, sizeof(current), g_imageWant);
-            memcpy(g_pictures, r.pictures, sizeof(r.pictures));
-            g_extras.imageCount = r.pictureCount;
-            g_extras.hasImage = r.pictureCount > 0;
-            std::uint8_t keep = 0;
-            for (std::uint8_t i = 0; i < r.pictureCount; ++i)
-                if (!strcmp(g_pictures[i].path, current)) keep = i;
-            if (r.pictureCount) selectPictureLocked(g_extras.imageBusy ? g_extras.imageIndex : keep);
-            // A new newest picture is fetched now, in the background, so opening it is instant.
-            if (r.pictureCount && !g_extras.imageBusy && strcmp(g_imageWant, g_imageLoaded) != 0 && g_extras.imageIndex == 0) {
-                g_imagePending = true;
-                g_extras.imageBusy = true;
-                g_extras.imageStatus[0] = 0;
-            }
             for (std::uint8_t i = 0; i < r.messageCount; ++i) {
                 if (g_messageCount == lai::kMaxMessages) {  // the oldest gives way
                     memmove(&g_messages[0], &g_messages[1], sizeof(g_messages[0]) * (lai::kMaxMessages - 1));
@@ -540,64 +396,6 @@ void runFeed(std::uint32_t generation) {
         g_nextAtMs = now + lai::nextDelayMs(g_snap.failures);
     }
     g_snap.busy = false;
-    finishJob();
-    portEXIT_CRITICAL(&g_mux);
-}
-
-void runApprovals() {
-    portENTER_CRITICAL(&g_mux);
-    g_approvalsPending = false;
-    portEXIT_CRITICAL(&g_mux);
-    JsonDocument doc;
-    char error[96] = {};
-    const bool ok = getJson("GET", "/api/display/approvals", nullptr, doc, error, sizeof(error));
-    lai::Approval list[lai::kMaxApprovals];
-    std::uint8_t n = 0, total = 0;
-    if (ok) {
-        for (JsonObject a : doc["items"].as<JsonArray>()) {
-            ++total;
-            if (n >= lai::kMaxApprovals) continue;
-            lai::Approval& out = list[n++];
-            copyText(out.id, sizeof(out.id), a["id"] | "");
-            copyText(out.title, sizeof(out.title), a["title"] | "");
-            copyText(out.risk, sizeof(out.risk), a["risk"] | "");
-            out.decidable = a["decidable"] | false;
-        }
-    }
-    portENTER_CRITICAL(&g_mux);
-    if (ok) {
-        memcpy(g_approvals, list, sizeof(list[0]) * n);
-        g_extras.approvalCount = n;
-        g_extras.approvalTotal = total;
-        g_extras.approvalStatus[0] = 0;
-    } else {
-        copyText(g_extras.approvalStatus, sizeof(g_extras.approvalStatus), error);
-    }
-    g_extras.approvalsBusy = false;
-    ++g_extras.approvalSeq;
-    finishJob();
-    portEXIT_CRITICAL(&g_mux);
-}
-
-void runDecide() {
-    char id[40], body[96], error[96] = {};
-    bool approve;
-    portENTER_CRITICAL(&g_mux);
-    copyText(id, sizeof(id), g_decideId);
-    approve = g_decideApprove;
-    g_decideId[0] = 0;
-    portEXIT_CRITICAL(&g_mux);
-    JsonDocument idDoc;
-    idDoc["id"] = id;
-    idDoc["decision"] = approve ? "approved" : "rejected";
-    serializeJson(idDoc, body, sizeof(body));
-    JsonDocument doc;
-    const bool ok = getJson("POST", "/api/display/approvals/decide", body, doc, error, sizeof(error));
-    portENTER_CRITICAL(&g_mux);
-    if (ok) snprintf(g_extras.approvalStatus, sizeof(g_extras.approvalStatus), approve ? "Approved." : "Rejected.");
-    else copyText(g_extras.approvalStatus, sizeof(g_extras.approvalStatus), error);
-    g_approvalsPending = true;  // and read the list again
-    g_extras.approvalsBusy = true;
     finishJob();
     portEXIT_CRITICAL(&g_mux);
 }
@@ -694,14 +492,22 @@ void runVerdict() {
     portEXIT_CRITICAL(&g_mux);
 }
 
-// Clear plate: Local AI clears the plate and the printer's errors in Bambuddy (POST /api/display/printer/clear), so the
-// display never holds a Bambuddy credential. Best effort, like the direct call it replaces.
+// Clear plate: the paired service checks the printer, then clears the plate and its errors in Bambuddy
+// (POST /api/display/printer/clear), so the display never holds a Bambuddy credential. One request, one answer: it waits
+// as long as Pi Hub's own Bambuddy calls can take, and an answer that never comes is said to be unknown.
 void runClear() {
-    char error[96] = {};
+    char error[96] = {}, words[96] = {};
     JsonDocument doc;
-    getJson("POST", "/api/display/printer/clear", "{}", doc, error, sizeof(error));
+    getJson("POST", "/api/display/printer/clear", "{}", doc, error, sizeof(error), 25000UL);
+    const bool ok = lai::clearAccepted(g_lastCode);
+    if (!ok) lai::clearWords(words, sizeof(words), g_lastCode, g_requestSent, error, requestLabel());
     portENTER_CRITICAL(&g_mux);
     g_clearPending = false;
+    g_clear.busy = false;
+    g_clear.ok = ok;
+    copyText(g_clear.status, sizeof(g_clear.status), words);
+    ++g_clear.seq;
+    if (ok) { g_clearedAtMs = millis() | 1UL; g_feedNow = true; }
     finishJob();
     portEXIT_CRITICAL(&g_mux);
 }
@@ -830,13 +636,9 @@ void fetchTask(void* arg) {
     portEXIT_CRITICAL(&g_mux);
     switch (job) {
         case Job::Pair: runPair(); break;
-        case Job::Ask: runAsk(); break;
-        case Job::Decide: runDecide(); break;
         case Job::LabVerdict: runVerdict(); break;
         case Job::LabJudge: runJudgeLoad(); break;
         case Job::Clear: runClear(); break;
-        case Job::Approvals: runApprovals(); break;
-        case Job::Image: runImage(); break;
         case Job::Feed: runFeed(generation); break;
         case Job::Heartbeat: runHeartbeat(); break;
         case Job::Events: runEvents(); break;
@@ -887,13 +689,9 @@ void workshopLocalAiFeedLoop() {
         job = Job::Pair;
     } else if (g_snap.configured && !g_taskActive) {
         due = true;
-        if (g_askPending[0]) job = Job::Ask;
-        else if (g_decideId[0]) job = Job::Decide;
-        else if (g_verdictPending) job = Job::LabVerdict;
+        if (g_verdictPending) job = Job::LabVerdict;
         else if (g_judgeLoadPending) job = Job::LabJudge;
         else if (g_clearPending) job = Job::Clear;
-        else if (g_approvalsPending) job = Job::Approvals;
-        else if (g_imagePending) job = Job::Image;
         else if (g_feedNow || (std::int32_t)(now - g_nextAtMs) >= 0) { job = Job::Feed; g_feedNow = false; g_snap.busy = true; }
         else if ((std::int32_t)(now - g_nextBeatAtMs) >= 0) job = Job::Heartbeat;
         else if (g_snap.lastSuccessAtMs && (std::int32_t)(now - g_eventsPauseUntilMs) >= 0) job = Job::Events;
@@ -907,17 +705,15 @@ void workshopLocalAiFeedLoop() {
         g_taskActive = false;
         switch (job) {
             case Job::Feed: g_snap.busy = false; g_nextAtMs = now + lai::kPollMs; break;
-            case Job::Ask: g_askPending[0] = 0; g_extras.askBusy = false; g_extras.askOk = false; copyText(g_extras.askAnswer, sizeof(g_extras.askAnswer), "Could not start the request."); ++g_extras.askSeq; break;
-            case Job::Image: g_imagePending = false; g_extras.imageBusy = false; copyText(g_extras.imageStatus, sizeof(g_extras.imageStatus), "Could not start the download."); ++g_extras.imageSeq; break;
-            case Job::Approvals: g_approvalsPending = false; g_extras.approvalsBusy = false; break;
-            case Job::Decide: g_decideId[0] = 0; break;
             case Job::LabVerdict:
                 g_verdictPending = false; g_extras.verdictBusy = false; g_extras.verdictOk = false; g_extras.verdictCode = 0;
                 copyText(g_extras.judgeStatus, sizeof(g_extras.judgeStatus), "Could not start the request."); ++g_extras.verdictSeq; break;
             case Job::LabJudge:
                 g_judgeLoadPending = false; g_extras.judgeBusy = false; g_extras.judgeOk = false; g_extras.judgeCode = 0;
                 copyText(g_extras.judgeStatus, sizeof(g_extras.judgeStatus), "Could not start the request."); ++g_extras.judgeSeq; break;
-            case Job::Clear: g_clearPending = false; break;
+            case Job::Clear:
+                g_clearPending = false; g_clear.busy = false; g_clear.ok = false;
+                copyText(g_clear.status, sizeof(g_clear.status), "Nothing was sent. Try again."); ++g_clear.seq; break;
             case Job::Heartbeat: g_nextBeatAtMs = now + lai::kHeartbeatMs; break;
             case Job::Events: g_eventsPauseUntilMs = now + 10000UL; break;
             case Job::Pair: g_pairCode[0] = 0; g_extras.pairBusy = false; copyText(g_extras.pairStatus, sizeof(g_extras.pairStatus), "Could not start pairing."); ++g_extras.pairSeq; break;
@@ -960,17 +756,6 @@ bool workshopLocalAiFeedConfigure(const char* address, const char* tlsName, cons
     copyText(g_tlsName, sizeof(g_tlsName), tlsName);
     copyText(g_key, sizeof(g_key), key);
     copyText(g_ca, kMaxCaBytes, caPem);
-    // 31 Oct 2026: another service's picture paths mean nothing to this one: the gallery and any picture waiting to
-    // download go, as the generation bump below discards the cards (a download already running is discarded by runImage).
-    if (backend != g_backend) {
-        memset(g_pictures, 0, sizeof(g_pictures));
-        g_imageWant[0] = g_imageLoaded[0] = 0;
-        if (g_imagePending) { g_imagePending = false; g_extras.imageBusy = false; }
-        g_extras.hasImage = false;
-        g_extras.imageReady = false;
-        g_extras.imageCount = 0;
-        g_extras.imageIndex = 0;
-    }
     g_backend = backend;
     ++g_generation;
     g_snap.configured = true;
@@ -998,59 +783,10 @@ void workshopLocalAiFeedClear() {
     ++g_generation;
     g_snap = WorkshopLocalAiFeedSnapshot{};  // backend Local AI, aiAvailable -1
     copyText(g_snap.status, sizeof(g_snap.status), "Cards are not set up.");
-    // 31 Oct 2026: the gallery and any picture waiting go too, as when the service changes (a running download is
-    // discarded by runImage).
-    memset(g_pictures, 0, sizeof(g_pictures));
-    g_imageWant[0] = g_imageLoaded[0] = 0;
-    if (g_imagePending) { g_imagePending = false; g_extras.imageBusy = false; }
-    g_extras.hasImage = false;
-    g_extras.imageReady = false;
-    g_extras.imageCount = 0;
-    g_extras.imageIndex = 0;
-    g_extras.approvalCount = g_extras.approvalTotal = 0;
     g_messageCount = 0;
     g_sig[0] = 0;
     g_extras.live = false;
     portEXIT_CRITICAL(&g_mux);
-}
-
-bool workshopLocalAiFeedAsk(const char* question) {
-    if (!lai::validQuestion(question)) return false;
-    portENTER_CRITICAL(&g_mux);
-    const bool ok = g_snap.configured && !g_extras.askBusy;
-    if (ok) {
-        copyText(g_askPending, sizeof(g_askPending), question);
-        copyText(g_extras.askQuestion, sizeof(g_extras.askQuestion), question);
-        g_extras.askAnswer[0] = 0;
-        g_extras.askBusy = true;
-    }
-    portEXIT_CRITICAL(&g_mux);
-    return ok;
-}
-
-bool workshopLocalAiFeedFetchImage() {
-    portENTER_CRITICAL(&g_mux);
-    if (g_extras.imageReady && !g_extras.imageBusy && !strcmp(g_imageWant, g_imageLoaded)) {  // already here
-        portEXIT_CRITICAL(&g_mux);
-        return true;
-    }
-    const bool ok = g_snap.configured && g_extras.hasImage && !g_extras.imageBusy;
-    if (ok) {
-        g_imagePending = true;
-        g_extras.imageBusy = true;
-        g_extras.imageReady = false;
-        g_extras.imageStatus[0] = 0;
-    }
-    portEXIT_CRITICAL(&g_mux);
-    return ok;
-}
-
-bool workshopLocalAiFeedShowImage(std::uint8_t index) {
-    portENTER_CRITICAL(&g_mux);
-    const bool ok = g_extras.imageCount && !g_extras.imageBusy && index < g_extras.imageCount;
-    if (ok) selectPictureLocked(index);
-    portEXIT_CRITICAL(&g_mux);
-    return ok && workshopLocalAiFeedFetchImage();
 }
 
 bool workshopLocalAiFeedTakeMessage(workshop::localai::Message* out) {
@@ -1060,39 +796,6 @@ bool workshopLocalAiFeedTakeMessage(workshop::localai::Message* out) {
         if (out) *out = g_messages[0];
         memmove(&g_messages[0], &g_messages[1], sizeof(g_messages[0]) * (lai::kMaxMessages - 1));
         --g_messageCount;
-    }
-    portEXIT_CRITICAL(&g_mux);
-    return ok;
-}
-
-bool workshopLocalAiFeedRefreshApprovals() {
-    portENTER_CRITICAL(&g_mux);
-    const bool ok = g_snap.configured && !g_extras.approvalsBusy;
-    if (ok) { g_approvalsPending = true; g_extras.approvalsBusy = true; g_extras.approvalStatus[0] = 0; }
-    portEXIT_CRITICAL(&g_mux);
-    return ok;
-}
-
-std::uint8_t workshopLocalAiFeedApprovals(workshop::localai::Approval* out, std::uint8_t max) {
-    portENTER_CRITICAL(&g_mux);
-    std::uint8_t n = g_extras.approvalCount < max ? g_extras.approvalCount : max;
-    if (out) memcpy(out, g_approvals, sizeof(g_approvals[0]) * n);
-    portEXIT_CRITICAL(&g_mux);
-    return n;
-}
-
-bool workshopLocalAiFeedDecide(const char* id, bool approve) {
-    if (!id || !id[0] || strlen(id) >= sizeof(g_decideId)) return false;
-    portENTER_CRITICAL(&g_mux);
-    bool decidable = false;
-    for (std::uint8_t i = 0; i < g_extras.approvalCount; ++i)
-        if (!strcmp(g_approvals[i].id, id)) decidable = g_approvals[i].decidable;
-    const bool ok = g_snap.configured && decidable && !g_decideId[0] && !g_extras.approvalsBusy;
-    if (ok) {
-        copyText(g_decideId, sizeof(g_decideId), id);
-        g_decideApprove = approve;
-        g_extras.approvalsBusy = true;
-        snprintf(g_extras.approvalStatus, sizeof(g_extras.approvalStatus), approve ? "Approving..." : "Rejecting...");
     }
     portEXIT_CRITICAL(&g_mux);
     return ok;
@@ -1137,10 +840,27 @@ bool workshopLocalAiFeedJudgeSend(const char* body, const char* requestId) {
 
 bool workshopLocalAiFeedClearPrinter() {
     portENTER_CRITICAL(&g_mux);
-    const bool ok = g_snap.configured;
-    if (ok) g_clearPending = true;
+    const bool ok = g_snap.configured && !g_clear.busy;
+    if (ok) g_clearPending = g_clear.busy = true;
     portEXIT_CRITICAL(&g_mux);
     return ok;
+}
+
+WorkshopLocalAiClear workshopLocalAiFeedClearState() {
+    portENTER_CRITICAL(&g_mux);
+    const WorkshopLocalAiClear c = g_clear;
+    portEXIT_CRITICAL(&g_mux);
+    return c;
+}
+
+lai::Plate workshopLocalAiFeedPlate() {
+    const std::uint32_t now = millis();
+    portENTER_CRITICAL(&g_mux);
+    // Just cleared: Pi Hub's own reading of the printer may still be the one from before.
+    const bool settling = g_clearedAtMs && now - g_clearedAtMs < lai::kClearSettleMs;
+    const lai::Plate p = lai::plateFrom(g_snap.cards, g_snap.count, !settling && lai::fresh(now, g_snap.lastSuccessAtMs));
+    portEXIT_CRITICAL(&g_mux);
+    return p;
 }
 
 bool workshopLocalAiFeedPair(const char* address, const char* code, lai::Backend backend) {
@@ -1178,16 +898,6 @@ WorkshopLocalAiExtras workshopLocalAiFeedExtras() {
     WorkshopLocalAiExtras e = g_extras;
     portEXIT_CRITICAL(&g_mux);
     return e;
-}
-
-bool workshopLocalAiFeedImage(const std::uint8_t** data, std::size_t* len) {
-    portENTER_CRITICAL(&g_mux);
-    const bool ok = g_extras.imageReady && !g_extras.imageBusy && g_image && g_imageLen && !strcmp(g_imageWant, g_imageLoaded);
-    portEXIT_CRITICAL(&g_mux);
-    if (!ok || !data || !len) return false;
-    *data = g_image;
-    *len = g_imageLen;
-    return true;
 }
 
 std::size_t workshopLocalAiFeedNvsFreeEntries() {

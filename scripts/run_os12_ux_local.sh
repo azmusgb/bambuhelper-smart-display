@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 ROOT="${ROOT:-$(git rev-parse --show-toplevel)}"
 BUILD="${BUILD:-/tmp/ws350-os12-ux-build}"
-OS12_RELEASE_VERSION="${OS12_RELEASE_VERSION:-12.9.1}"
+OS12_RELEASE_VERSION="${OS12_RELEASE_VERSION:-12.10.0}"
 OS12_SOURCE_SHA="${OS12_SOURCE_SHA:-$(git -C "$ROOT" rev-parse HEAD)}"
 # Printer -> Camera: the X2D bridge frame address compiled into the image. The default is the Pi's camera failover
 # (pi-hub deploy/x2d-camera-failover.py), which serves the Pi's own bridge and falls back to the MacBook's. This is
@@ -95,6 +95,11 @@ python3 -m py_compile "$ROOT/scripts/accept_os12_status_lite_runtime.py"
 # memory is re-initialised on every non-deep-sleep reset and never got past 1.
 python3 "$ROOT/apply_workshop_os12_rapid_reset.py" --repo "$BUILD" --source-root "$ROOT" --apply
 python3 "$ROOT/scripts/validate_os12_rapid_reset.py" --repo "$BUILD"
+
+# 12.10.0: an update must not fill the 20 KB settings memory, and a full one
+# must not keep the display in Safe Mode.
+python3 "$ROOT/apply_workshop_os12_settings_space.py" --repo "$BUILD" --apply
+python3 "$ROOT/scripts/validate_os12_settings_space.py" --repo "$BUILD"
 
 # 12.2.0: a second device-issued key, scoped to GET /api/portal-code only, so
 # Local AI can show the Local Portal sign-in code. Before the More overhaul,

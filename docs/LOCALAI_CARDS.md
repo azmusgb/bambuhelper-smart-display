@@ -67,8 +67,8 @@ a file without it means Local AI, so existing displays are unchanged.
 
 **Pair with Pi Hub:**
 1. On Pi Hub, open **System › Workshop display › Pair display**. It shows a 6-digit code for 10 minutes.
-2. On the display's pairing screen (**Local AI tab › Local AI connection**) or in the Local Portal (**More › Local AI
-   on the display**), choose **Pi Hub** and type the code.
+2. On the display's pairing screen (**Local AI tab › Connection**) or in the Local Portal (**More › Display
+   connection**), choose **Pi Hub** and type the code.
 3. The display reads Pi Hub's CA from `http://10.0.0.80/home-ca.crt`, sends the code over HTTPS pinned to it (name
    `home.home.arpa`) and saves the new key, which starts `hubd_`, with the CA.
 
@@ -94,8 +94,8 @@ Captures: `/hub/show localai-pairhub` (the pairing screen with Pi Hub chosen), `
 ## Set up (once)
 
 **Since 12.7: pair.** In Local AI, open **Services › Workshop display › Pair display**; it shows a 6-digit code for
-10 minutes. Type it on the display (**Local AI tab › Local AI connection**) or in the Local Portal (**More › Local AI
-on the display**). The display reads Local AI's CA over plain HTTP, sends the code over HTTPS pinned to it, and saves
+10 minutes. Type it on the display (**Local AI tab › Connection**) or in the Local Portal (**More › Display
+connection**). The display reads Local AI's CA over plain HTTP, sends the code over HTTPS pinned to it, and saves
 the new display key with the CA. Pairing again replaces the key (Local AI stops recognising the old one at once; while its sign-in is report-only, an unrecognised caller is still only reported); **Unpair** in the
 portal forgets it on the display.
 
@@ -145,23 +145,37 @@ For captures, `/hub/show calm` opens the calm screen when it is turned on.
 ### 12.6: Local AI feed v2 on the display
 
 - **Live.** While nothing else waits, the display keeps a long poll open (`GET /api/display/events`, 30 s); news (a new
-  card, a message) comes in about 2 s. A question, a picture or an approval interrupts it at once. With an older Local
+  card, a message) comes in about 2 s. Clear plate, Judge it or pairing interrupts it at once. With an older Local
   AI it falls back to the minute poll.
 - **Messages.** Local AI's messages (`POST /api/display/notify`, and the notification kinds picked in
   `/api/display/alerts`) show as a banner over the header for 12 s (20 s when it needs you), with a chime when asked;
   they wake the calm screen. A tap does the message's action: start the workshop timer, or open the Local AI tab, the
-  latest picture, the camera or the printer.
-- **Cards** carry the question a tap asks; finished work (`done`) and the fullest disk (`disk`) are new kinds.
-- **Ask** has six questions: Needs me?, Running?, All OK?, Today?, Next?, Weather?.
-- **Gallery.** Latest image shows the last 6 pictures: tap the left or right edge for the previous or next one.
-- **Approvals.** A row on the Local AI tab opens what waits. Approve and Reject show only where Local AI allows it from
-  the display (low risk by default; never code changes or deploys) and need a second tap within 4 s.
+  camera or the printer.
+- **Cards.** Finished work (`done`) and the fullest disk (`disk`) are kinds too. On the tab, a card has a chevron only
+  when a tap opens something: Judge it, Printer while its plate waits, or pairing while nothing is paired.
+- **Gone since 30 Dec 2026:** Ask, the picture gallery and Approvals. The touchscreen is for printing, and Pi Hub's feed
+  carries none of them. They are on the phone and in Pi Hub.
 - **Heartbeat.** Every 5 minutes the display tells Local AI its version, uptime, Wi-Fi and memory (`GET /api/watch`).
 - **Home after a print.** A finished print keeps the big card for 30 minutes, then Home goes back to Local AI with
   "X2D · Finished 9:33 AM" on the printer row.
 
-Captures: `/hub/show localai-ask-<needs|running|health|today|next|weather>`, `localai-image[-<0-5>]`,
-`localai-approvals`; Judge it: `lab-judge` (strip 1), `lab-judge-<n>` (page n), `lab-judge-send` (the last page). With
+### Clear plate
+
+While a finished or failed print waits for its plate, Home's big card says "Tap to clear the plate", and **Printer ›
+Control** has **Clear plate** in place of Pause. Either one asks first: "Is the plate empty?". Bambuddy may start the
+next print in its queue as soon as the plate is cleared, so:
+
+- Only a tap on the question's own **Clear plate** button sends it, once (`POST /api/display/printer/clear`). A double
+  tap on the card doesn't count, and nothing is sent again by itself.
+- It is offered only while a fresh feed's `printer` card has the id `printer-finished` or `printer-failed`. Pi Hub gives
+  those only while Bambuddy waits for the plate, and reads the printer again before it sends anything.
+- "Plate cleared" shows only after the service said yes. Otherwise the display shows the service's own words, or, when
+  the request left and no answer came, "Pi Hub didn't say if it worked. Check the printer before you try again."
+- The red alert for a failed print ends when the plate is cleared, here or anywhere else. A tap no longer dismisses it.
+
+The display never calls Bambuddy itself. Local AI's feed has no `printer` card, so Clear plate needs the Pi Hub connection.
+
+Captures, Judge it: `lab-judge` (strip 1), `lab-judge-<n>` (page n), `lab-judge-send` (the last page). With
 no judge card the sheet says "Nothing to judge right now."
 
 ## Code
@@ -183,7 +197,7 @@ Read `GET /os12/localai/status` and look at `status`:
 | "Local AI turned the display key down (HTTP 401/403)." | Local AI's sign-in is enforced and the key fingerprint is missing: re-run `set-key.sh`, then `configure_localai_feed.py`. |
 | "Pi Hub isn't answering, or its certificate didn't match." | Pi Hub (10.0.0.80) is down or off the network, or its CA changed: pair again from the display or the portal (pairing fetches the CA again). |
 | "Pi Hub turned the display key down (HTTP 401)." | Pi Hub no longer knows the key (unpaired there, or its display key was reset): pair again (Pi Hub › System › Workshop display › Pair display). |
-| "AI unavailable — PC asleep" (on Ask, approvals or pictures; also the `ai` card) | Connected to Pi Hub and the PC with Local AI sleeps or doesn't answer. Printer, Needs you, Clear plate, Judge it and now playing keep working; wake the PC for the AI. Nothing to fix on the display. |
+| "AI unavailable — PC asleep" (the `ai` card) | Connected to Pi Hub and the PC with Local AI sleeps or doesn't answer. Printer, Needs you, Clear plate, Judge it and now playing keep working; wake the PC for the AI. Nothing to fix on the display. |
 | "Waiting for Wi-Fi." | The display is off Wi-Fi. |
 | "Cards are not set up." after a restart | Firmware 12.3.10 or 12.3.11 kept the settings only until a restart: update to 12.3.12, then re-run `configure_localai_feed.py`. |
 

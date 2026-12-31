@@ -59,14 +59,14 @@ def main() -> int:
 
     probe = block(cpp, "void recoveryBootProbe()")
     for needle in ('prefs.getUChar("rapid",0)', 'prefs.putUChar("rapid",next)',
-                   "workshop::recovery::rapidResetOnBoot(", "sSafeMode=true;"):
+                   'if(next==0)prefs.remove("rapid");', "workshop::recovery::rapidResetOnBoot(", "sSafeMode=true;"):
         if needle not in probe:
             fail(f"boot probe missing {needle!r}")
     if probe.find('prefs.putUChar("rapid",next)') > probe.find("loadState();"):
         fail("rapid count must be stored before candidate handling can restart the device")
 
     tick = block(cpp, "void recoveryTick()")
-    for needle in ("workshop::recovery::rapidResetWindowClosed(", 'prefs.putUChar("rapid",0)'):
+    for needle in ("workshop::recovery::rapidResetWindowClosed(", 'prefs.remove("rapid")'):
         if needle not in tick:
             fail(f"recoveryTick missing {needle!r}")
 

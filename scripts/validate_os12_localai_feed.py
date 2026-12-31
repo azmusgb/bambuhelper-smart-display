@@ -96,16 +96,21 @@ def validate(repo: Path) -> None:
     forbid(feed, "lai::validKey(", "a key is checked against its own backend (validKeyFor)")
     need(fetch, "memset(key, 0, 56);", "the key copy is wiped after the request")
     need(block(feed, "bool fetch(FeedResult& r, char* error, size_t errorLen)"), '"/api/display/feed"', "the feed route")
-    # 12.4.2 ask buttons and pictures; 12.6 feed v2: messages, approvals, heartbeat, long poll.
-    need(block(feed, "bool ask(const char* question, char* answer, size_t answerLen)"), '"/api/display/ask?q=%s"', "the ask route")
-    need(feed, "if (!lai::validQuestion(question)) return false;", "only the fixed questions are asked")
-    need(feed, "strcmp(g_imageWant, g_imageLoaded) != 0", "a new picture is fetched in the background, once")
+    # 12.6 feed v2: messages, heartbeat, long poll. 30 Dec 2026: Ask, approvals and the picture gallery are gone (the
+    # touchscreen is for printing), so nothing asks for them any more.
+    for gone in ("/api/display/ask", "/api/display/approvals", "/api/display/images", "imageUrl", "image/jpeg"):
+        forbid(feed, gone, "Ask, approvals and pictures are not on the display")
+    for gone in ("Ask Local AI", "Latest image", "Approvals", "workshopLocalAiFeedAsk", "workshopLocalAiFeedDecide"):
+        forbid(hub, gone, "Ask, approvals and pictures are not on the display")
+    # A card's chevron, its tap and its pressed outline follow one rule (workshop::localai::cardTap).
+    need(block(hub, "static bool wtWorkshopTouch(int16_t x, int16_t y) {"), "switch (wtAiCardTap(c)) {", "a card opens only what cardTap says")
+    need(block(hub, "static bool hubPressRect(int16_t x, int16_t y, wsm::Rect& out) {"),
+         "if (wtAiCardTap(wtAiCard(wtl::headIndex(v, h.index, count))) == workshop::localai::CardTap::None) return false;",
+         "a card that opens nothing isn't outlined")
+    need(hub, "wtDrawAiRow(row, card, bg, nullptr, wtAiCardTap(card) != workshop::localai::CardTap::None);", "and has no chevron")
     need(feed, "lai::messageIsNew(seq, lastSeq,", "12.6: a message shows once, and a restart doesn't replay old ones")
     need(feed, "lai::validPage(m[\"action\"][\"page\"] | \"\")", "12.6: a message may open only known pages")
     need(feed, "minutes >= 1 && minutes <= 240", "12.6: a message's timer is bounded")
-    need(block(feed, "bool workshopLocalAiFeedDecide(const char* id, bool approve)"), "decidable = g_approvals[i].decidable;",
-         "12.6: only an approval Local AI marked decidable is sent")
-    need(feed, '"/api/display/approvals/decide"', "12.6: the decide route")
     need(feed, '"/api/display/events?since=%s"', "12.6: the long poll")
     need(feed, '"/api/display/heartbeat"', "12.6: the heartbeat")
     forbid(feed, 'beat["key"]', "the heartbeat never carries the key")
@@ -120,24 +125,6 @@ def validate(repo: Path) -> None:
     configure = block(feed, "bool workshopLocalAiFeedConfigure(const char* address, const char* tlsName, const char* key, const char* caPem, lai::Backend backend)")
     need(configure, 'doc["backend"] = lai::backendId(backend)', "the backend is saved")
     need(configure, "lai::validKeyFor(backend, key)", "only that backend's key is accepted")
-    # Final review fix 5 (31 Oct 2026): a new backend drops the old one's gallery and any picture waiting, under g_mux.
-    switch = block(configure, "if (backend != g_backend) {")
-    for step in ("memset(g_pictures, 0, sizeof(g_pictures));", "g_imageWant[0] = g_imageLoaded[0] = 0;",
-                 "if (g_imagePending) { g_imagePending = false; g_extras.imageBusy = false; }", "g_extras.imageCount = 0;",
-                 "g_extras.hasImage = false;"):
-        need(switch, step, "switching service clears the gallery and any pending picture")
-    if configure.find("portENTER_CRITICAL(&g_mux);") > configure.find("if (backend != g_backend) {"):
-        raise ValidationError("the gallery is cleared under g_mux")
-    # Re-review N1 (31 Oct 2026): Unpair clears the same, under g_mux.
-    clear = block(feed, "void workshopLocalAiFeedClear() {")
-    for step in ("memset(g_pictures, 0, sizeof(g_pictures));", "g_imageWant[0] = g_imageLoaded[0] = 0;",
-                 "if (g_imagePending) { g_imagePending = false; g_extras.imageBusy = false; }", "g_extras.imageCount = 0;",
-                 "g_extras.imageIndex = 0;", "g_extras.hasImage = false;"):
-        need(clear, step, "Unpair clears the gallery and any pending picture")
-        if clear.find("portENTER_CRITICAL(&g_mux);") > clear.find(step):
-            raise ValidationError("Unpair clears the gallery under g_mux")
-    need(block(feed, "void runImage() {"), "if (generation != g_generation) { ok = false; error[0] = 0; }",
-         "a picture downloaded under old settings is discarded")
     need(block(feed, "bool configuredLocked()"), "lai::validKeyFor(g_backend, g_key)", "set up means a key for the saved backend")
     fetchCaBlock = block(feed, "bool fetchCa(lai::Backend backend, const char* address, char* ca, size_t caLen, char* error, size_t errorLen)")
     need(fetchCaBlock, "info.caPath", "the CA comes from the backend's own path")
@@ -156,20 +143,13 @@ def validate(repo: Path) -> None:
     need(runFeedFailBranch, "++g_snap.failures", "a failure backs off")
     # Fix 9 (31 Oct 2026): a message about an answer names the service the request went to, not the one saved now.
     need(fetch, "g_requestBackend = backend;", "the request's backend is kept for its messages")
-    if feed.count("labelNow()") != 3:
-        raise ValidationError("labelNow() only where no request ran (no picture yet, the task could not start); "
+    if feed.count("labelNow()") != 2:
+        raise ValidationError("labelNow() only where no request ran (the task could not start); "
                               "answers use requestLabel()")
     need(runFeedFailBranch, "g_snap.aiAvailable = -1;", "fix 8: a failed feed forgets ai.available (never stale)")
     need(block(feed, "lai::Backend workshopLocalAiFeedBackend()"), "g_snap.configured ? g_backend : lai::Backend::LocalAi",
          "the saved backend, Local AI when not set up")
     need(pair, "memset(key, 0, sizeof(key));", "12.7: the key copy is wiped")
-    image = block(feed, "bool downloadImage(const char* path, char* error, size_t errorLen)")
-    need(image, "contentLength > lai::kMaxImageBytes", "the picture is size-capped")
-    need(image, "if (got >= limit) { tooLarge = true; break; }", "a picture without a length is capped too")
-    need(image, 'strncmp(type, "image/jpeg", 10)', "only JPEG is downloaded")
-    need(image, "lai::jpegSize(g_image, got, w, h)", "a baseline JPEG the display can draw")
-    need(feed, 'lai::validImagePath(c["imageUrl"] | "")', "only Local AI's own image route is fetched (the card)")
-    need(feed, 'lai::validImagePath(i["imageUrl"] | "")', "only Local AI's own image route is fetched (the gallery)")
     forbid(feed, "setInsecure", "certificate checks are never skipped")
     need(feed, 'LittleFS.rename("/localai.tmp", kSettingsPath)', "settings saved whole (temp file, then rename)")
     forbid(feed, "Preferences", "settings are not kept in NVS (it is nearly full on the WS350)")
@@ -257,10 +237,42 @@ def validate(repo: Path) -> None:
     forbid(fetch, "code < 500", "a 5xx body is not skipped")
     need(fetch, 'const char* words = why["error"] | "";\n                if (!words[0]) words = why["detail"] | "";',
          "error first, then a string detail (a 422 detail list is ignored)")
+    validate_clear_plate(hub, feed)
     validate_pair_choice(hub, web, (repo / "include/web_pages.h").read_text(encoding="utf-8"),
                          (repo / "web/app.js").read_text(encoding="utf-8"))
     print("PASS: OS12 Local AI cards (smoke test, service, routes without secrets, pinned TLS with backoff, calm card, Judge it,"
           " pairing with Pi Hub or Local AI)")
+
+
+def validate_clear_plate(hub: str, feed: str) -> None:
+    """Clear plate asks first, is sent once by one tap, and says how it went (rules: the layout and feed smoke tests)."""
+    if hub.count("workshopLocalAiFeedClearPrinter()") != 1:
+        raise ValidationError("Clear plate must be sent from exactly one place")
+    touch = block(hub, "static bool wtClearTouch(const wsm::Screen& s, int16_t x, int16_t y) {")
+    need(touch, "wtl::clearTap(g_wtClear, hit == wtl::PromptHit::Confirm, millis(), wtClearOffered(wtPrint())) &&\n"
+                "      !workshopLocalAiFeedClearPrinter()", "sent only by the question's own button, while the plate still waits")
+    for gone in ("bambuddyClear", ":8000", "clear-plate", "hms/clear"):
+        forbid(hub, gone, "the display never calls Bambuddy itself")
+    forbid(hub, "Tap to dismiss", "a tap on a failed print asks; it dismisses nothing")
+    need(block(hub, "static bool wtClearOffered(const WtPrint& w) {"),
+         "!w.active && workshop::localai::plateWaits(workshopLocalAiFeedPlate())", "offered only while the plate waits and nothing prints")
+    home = block(hub, "static bool wtHomeTouch(int16_t x, int16_t y) {")
+    printer = block(hub, "static bool wtPrinterTouch(int16_t x, int16_t y, bool longPress) {")
+    for name, body in (("Home", home), ("Printer", printer)):
+        need(body, "if (wtl::clearShown(g_wtClear)) return wtClearTouch(s, x, y);", f"the question owns {name}'s touches")
+        need(body, "wtl::clearAsk(g_wtClear, millis());", f"{name} asks first")
+    if home.find("wtCalmShown()") > home.find("clearShown(g_wtClear)"):
+        raise ValidationError("a tap that wakes the calm screen never reaches the question")
+    need(block(hub, "static bool wtStopHoldTrack(int16_t x, int16_t y, wsm::Rect& drawn)"), "!wtl::clearShown(g_wtClear)",
+         "Stop can't be held through the question")
+    need(block(hub, "static void setPage(ScreenState s) {"), "  wtClearLeft();", "any navigation away closes the question")
+    run = block(feed, "void runClear() {")
+    if feed.count('"/api/display/printer/clear"') != 1 or run.count("getJson(") != 1:
+        raise ValidationError("one Clear plate request per tap: no retry")
+    need(run, "const bool ok = lai::clearAccepted(g_lastCode);", "cleared only on the service's yes")
+    need(run, "lai::clearWords(words, sizeof(words), g_lastCode, g_requestSent, error, requestLabel());", "why not, or that it isn't known")
+    need(block(feed, "bool workshopLocalAiFeedClearPrinter() {"), "g_snap.configured && !g_clear.busy", "one at a time")
+    need(block(feed, "bool somethingWaits() {"), "g_clearPending", "the long poll gives way to Clear plate")
 
 
 def validate_pair_choice(hub: str, web: str, pages: str, app_js: str) -> None:
@@ -287,7 +299,12 @@ def validate_pair_choice(hub: str, web: str, pages: str, app_js: str) -> None:
     need(draw, '"In Pi Hub: System, Workshop display, Pair display. Then type its code here."', "Pi Hub's steps")
     need(draw, '"In Local AI: Services, Workshop display, Pair display. Then type its code here."', "Local AI's steps, unchanged")
     need(draw, 'snprintf(line, sizeof(line), "%s at %s", info.label, address);', "the address line names the chosen service")
-    forbid(draw, '"Pair with Local AI"', "no fixed Local AI header in the overlay (the tab's row keeps its words)")
+    # 30 Dec 2026: the display pairs with Pi Hub or Local AI, so no words outside the chooser name just one of them.
+    for old in ('"Pair with Local AI"', "Tap to pair with Local AI", "Pair the display with Local AI", "Local AI didn't answer", "Asking Local AI"):
+        forbid(hub, old, "the connection's words fit Pi Hub and Local AI")
+    need(hub, '"Pair this display"', "the connection row asks to pair")
+    need(hub, '"%s didn\'t answer"', "Judge it names the service that didn't answer")
+    forbid(pages, "Local AI on the display", "the portal panel is named for the connection")
     address = block(hub, "static void wtPairAddress(char* out, size_t len) {")
     need(address, "workshopLocalAiFeedBackend() == g_wtPairBackend", "the saved address only for the saved service")
     need(address, "lai::backendInfo(g_wtPairBackend).defaultAddress", "else the chosen service's usual address")

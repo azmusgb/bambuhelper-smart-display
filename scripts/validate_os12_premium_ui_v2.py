@@ -178,7 +178,7 @@ def main() -> int:
     # geometry, hold guard and state gating remain canonical.
     need(
         pages,
-        "::ui::Button::draw(canvas, ::ui::Rect{b.x, b.y, b.w, b.h}, enabled ? c.pauseLabel : c.pauseReason,",
+        "::ui::Button::draw(canvas, ::ui::Rect{b.x, b.y, b.w, b.h}, c.clear ? \"Clear plate\" : enabled ? c.pauseLabel : c.pauseReason,",
         "Printer Control primary hierarchy (the kit's primary Button)",
     )
     need(
