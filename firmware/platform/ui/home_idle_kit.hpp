@@ -62,13 +62,37 @@ constexpr int kHomeIdleTextMax = 128;  // bytes of one fitted line on the stack 
 #define WKIT_NOINLINE
 #endif
 
-// One need: a title and a reason fitted to one line each, cut at a word, then the kit's NeedsRow.
+// The bytes of `s` that fit in maxW up to a space (0 when its first word doesn't), copied to `out`.
+inline size_t firstLine(UiCanvas& c, const char* s, UiFont f, int maxW, char* out, size_t n) {
+  size_t best = 0;
+  for (size_t i = 1; s[i] && i < n; i++) {
+    if (s[i] != ' ') continue;
+    memcpy(out, s, i);
+    out[i] = '\0';
+    if (c.textWidth(out, f) > maxW) break;
+    best = i;
+  }
+  out[best] = '\0';
+  return best;
+}
+
+// One need: a title and a reason fitted to one line each, cut at a word, then the kit's NeedsRow. 31 Dec 2026: a reason too
+// long for its line goes on in the kit's third one when the item has nothing of its own to say there.
 WKIT_NOINLINE inline void drawHomeIdleNeed(UiCanvas& c, const ::ui::Rect& r, const ::ui::NeedItem& need, const ::ui::Clock& now) {
   ::ui::NeedItem item = need;
   char title[kHomeIdleTextMax], detail[kHomeIdleTextMax];
   const int lineW = r.w - 28;  // the width NeedsRow gives a line: 16 px in, 12 px out
   fitWords(c, item.title, UiFont::Fs4, lineW, title, sizeof title);
-  fitWords(c, item.detail, UiFont::Fs3, lineW, detail, sizeof detail);
+  char rest[kHomeIdleTextMax];
+  const bool cut = fitWords(c, item.detail, UiFont::Fs3, lineW, detail, sizeof detail);
+  const bool thirdLineFree = !item.asOf && !(item.area && *item.area) && !(item.source && *item.source);
+  if (cut && thirdLineFree) {
+    if (const size_t n = firstLine(c, need.detail, UiFont::Fs3, lineW, rest, sizeof rest)) {
+      memcpy(detail, rest, n + 1);
+      fitWords(c, need.detail + n + 1, UiFont::Fs3, lineW, rest, sizeof rest);
+      item.area = rest;
+    }
+  }
   item.title = title;
   item.detail = detail;
   ::ui::NeedsRow::draw(c, r, item, now, nullptr);

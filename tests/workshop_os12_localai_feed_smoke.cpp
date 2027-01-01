@@ -258,6 +258,15 @@ static void checkWarnings() {
   setNeed(n[1], "pi:source:hms:0300-0200", Tone::Bad, "Nozzle clogged", longest160.c_str(), "Pi Hub");
   needDetail(n, 3, n[1].id, words, sizeof(words));
   CHECK(longest160 == words, "the sheet gets up to 160 characters");
+  // Home's two lines can hold all of a row's text, so a text the row had to cut says so.
+  std::string many;
+  while (many.size() < 150) many += "seven77 ";
+  many += "end.";
+  setNeed(n[1], "pi:source:hms:0300-0200", Tone::Bad, "Nozzle clogged", many.c_str(), "Pi Hub");
+  homeTop(n, 3, true, nullptr, 0, nullptr, 3, t);
+  const std::string row = t.row[1].text;
+  CHECK(row.size() > 90 && row.size() < sizeof(t.row[1].text) && row.compare(row.size() - 10, 10, "seven77\xE2\x80\xA6") == 0,
+        "a text longer than a row ends at a word, with an ellipsis");
   needDetail(n, 3, "pi:gone", words, sizeof(words));
   CHECK(!words[0], "nothing for a warning that went away");
   needDetail(n, 3, "", words, sizeof(words));
