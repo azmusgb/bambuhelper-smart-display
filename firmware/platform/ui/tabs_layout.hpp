@@ -136,8 +136,8 @@ static const ItemSpec kPrinterControlItems[] = {
   {ItemId::ControlPower, ItemKind::Row, RowKind::Action, false, "Printer power"},
 };
 
-// 12.4.0: the third tab is Local AI. Its cards come first (one row each, at least one: All clear or why there
-// are none), then the workshop tools that used to be the whole tab.
+// The third tab is Pi Hub since 31 Dec 2026 (Local AI from 12.4.0). Its cards come first (one row each, at least one:
+// All clear or why there are none), then the workshop tools that used to be the whole tab.
 static const ItemSpec kWorkshopSetupItems[] = {
   {ItemId::WsAiCard, ItemKind::Row, RowKind::Nav, false, "Local AI"},  // a tap: localai::cardTap
   {ItemId::WsPair, ItemKind::Row, RowKind::Nav, false, "Connection"},  // 12.7
@@ -178,8 +178,8 @@ static const ViewSpec kViews[] = {
   {View::PrinterStatus, Tab::Printer, true, true, false, "Printer", WT_ITEMS(kPrinterStatusItems), false, false},
   {View::PrinterAms, Tab::Printer, true, true, true, "Printer", WT_ITEMS(kPrinterAmsItems), false, false},
   {View::PrinterControl, Tab::Printer, true, true, false, "Printer", WT_ITEMS(kPrinterControlItems), false, true},
-  {View::WorkshopSetup, Tab::Workshop, false, true, false, "Local AI", WT_ITEMS(kWorkshopSetupItems), true, false},
-  {View::WorkshopInventory, Tab::Workshop, false, true, false, "Local AI", WT_ITEMS(kWorkshopInventoryItems), true, false},
+  {View::WorkshopSetup, Tab::Workshop, false, true, false, "Pi Hub", WT_ITEMS(kWorkshopSetupItems), true, false},
+  {View::WorkshopInventory, Tab::Workshop, false, true, false, "Pi Hub", WT_ITEMS(kWorkshopInventoryItems), true, false},
   {View::HomeIdle, Tab::Home, false, false, false, "Home", WT_ITEMS(kHomeIdleItems), false, false},
 };
 

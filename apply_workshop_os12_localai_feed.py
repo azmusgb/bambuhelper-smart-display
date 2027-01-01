@@ -44,7 +44,7 @@ SET_PAGE = "static void setPage(ScreenState s) {\n"
 SET_PAGE_LEAVE = ("static void wtJudgeLeft();  // 26 Oct 2026: leaving closes the Judge it sheet (lab_judge.cppfrag)\n"
                   "static void wtClearLeft();  // and the Clear plate question (tabs_pages.cppfrag)\n"
                   + SET_PAGE + "  wtJudgeLeft();\n  wtClearLeft();\n")
-CATALOG_LAB_ANCHOR = '    {"id":"workshop","label":"Local AI","group":"Primary"},\n'
+CATALOG_LAB_ANCHOR = '    {"id":"workshop","label":"Pi Hub","group":"Primary"},\n'
 CATALOG_LAB = ('    {"id":"lab-judge","label":"Judge it","group":"Primary"},\n'
                '    {"id":"lab-judge-send","label":"Judge it - Send","group":"Primary"},\n')
 
@@ -135,9 +135,10 @@ static void handleWorkshopLocalAiClear() {
   sendWorkshopLocalAiStatus();
 }
 '''
-# 12.4.0: the third tab is Local AI (its cards, then the workshop tools). /hub/views keeps the "workshop" id.
+# The third tab is Pi Hub since 31 Dec 2026 (Local AI from 12.4.0): its cards, then the workshop tools. /hub/views keeps the
+# "workshop" id.
 TAB_LABELS_OLD = 'static const char* labels[4]={"Home","Printer","Workshop","More"};'
-TAB_LABELS_NEW = 'static const char* labels[4]={"Home","Printer","Local AI","More"};'
+TAB_LABELS_NEW = 'static const char* labels[4]={"Home","Printer","Pi Hub","More"};'
 TAB_ICON_OLD = "hubV1125TabIcon(i,cx,r.y+16,fg);"
 TAB_ICON_NEW = "if(i==2)wtDrawAiTabIcon(cx,r.y+16,fg);else hubV1125TabIcon(i,cx,r.y+16,fg);"
 TAB_ICON_FN_ANCHOR = "static void uiBottomNav(uint8_t active,const char* nextPage) {"
@@ -152,7 +153,7 @@ static void wtDrawAiTabIcon(int16_t cx, int16_t cy, uint16_t c) {
 
 """
 CATALOG_OLD = '{"id":"workshop","label":"Workshop","group":"Primary"}'
-CATALOG_NEW = '{"id":"workshop","label":"Local AI","group":"Primary"}'
+CATALOG_NEW = '{"id":"workshop","label":"Pi Hub","group":"Primary"}'
 
 ROUTES = '''  SECURE_GET("/os12/localai/status", handleWorkshopLocalAiStatus);
   SECURE_POST("/os12/localai/config", handleWorkshopLocalAiConfig);
