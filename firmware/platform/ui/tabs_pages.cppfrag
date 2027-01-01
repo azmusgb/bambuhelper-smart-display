@@ -1163,8 +1163,8 @@ static __attribute__((noinline)) uint8_t wtHomeTop(const WorkshopLocalAiFeedHome
       strlcpy(c.text, "Pi Hub isn't answering", sizeof(c.text));
       c.tone = Tone::Warning;
     } else {
-      strlcpy(c.title, "Local AI", sizeof(c.title));
-      strlcpy(c.text, "Every card is on the Local AI tab", sizeof(c.text));
+      strlcpy(c.title, "Pi Hub", sizeof(c.title));
+      strlcpy(c.text, "Every card is on the Pi Hub tab", sizeof(c.text));
     }
   }
   return rows;

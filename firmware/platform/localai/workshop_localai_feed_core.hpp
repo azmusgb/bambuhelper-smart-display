@@ -292,6 +292,16 @@ inline const char* needWords(const Need& n) {
   return isCameraNeed(n.id) && !strncmp(n.detail, kNoPicture, len) && n.detail[len] ? n.detail + len : n.detail;
 }
 
+// A need's words on a Home row: a text longer than the row's ends at a word, with an ellipsis, since Home has the room to
+// show all of what the row holds.
+inline void rowWords(char* out, size_t len, const char* in) {
+  copyUtf8(out, len, in);
+  if (strlen(in) < len) return;
+  copyUtf8(out, len - 3, in);
+  if (char* space = strrchr(out, ' ')) *space = 0;
+  strcat(out, "\xE2\x80\xA6");
+}
+
 // The words of the warning with this id, for its sheet (a card holds the first kTextLen of them); empty when it is gone.
 inline void needDetail(const Need* needs, uint8_t nn, const char* id, char* out, size_t len) {
   if (!out || !len) return;
@@ -324,7 +334,7 @@ inline void homeTop(const Need* needs, uint8_t nn, bool needsPresent, const Card
     const Need& n = needs[idx[k]];
     copyUtf8(c.kind, sizeof(c.kind), "needs");
     copyUtf8(c.title, sizeof(c.title), isCameraNeed(n.id) ? "No camera picture" : n.title);
-    copyUtf8(c.text, sizeof(c.text), needWords(n));
+    rowWords(c.text, sizeof(c.text), needWords(n));
     copyUtf8(c.id, sizeof(c.id), n.id);
     c.tone = n.tone;
     c.percent = 255;

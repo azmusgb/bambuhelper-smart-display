@@ -469,6 +469,39 @@ void printerLines(const char* dir) {
   }
 }
 
+// 31 Dec 2026: a need with nothing for its third line (no "since", no "+N more") takes that line for its words.
+std::vector<std::string> needLines(const char* dir, const ::ui::NeedItem& need) {
+  MemCanvas canvas(dir);
+  if (!canvas.ok) { check(false, "the Archivo VLW files load"); return {}; }
+  wkit::HomeIdleModel m = baseModel();
+  m.need[0] = need;
+  wkit::drawHomeIdle(canvas, m);
+  std::vector<std::string> lines;
+  for (const TextOp& t : canvas.texts)
+    if (t.font == UiFont::Fs3 && t.baseline > m.rect[0].y && t.baseline < m.rect[0].bottom() && !t.s.empty()) lines.push_back(t.s);
+  return lines;
+}
+
+void needWords(const char* dir) {
+  ::ui::NeedItem need;
+  need.title = "No camera picture";
+  need.detail = "LAN Only Liveview is off on the printer, and the Mac bridge has no picture.";
+  std::vector<std::string> l = needLines(dir, need);
+  check(l.size() == 2 && l[0] + " " + l[1] == need.detail, "the camera's warning is whole, on two lines", l.empty() ? "" : l[0].c_str());
+
+  need.detail = "Nothing needs you right now.";
+  l = needLines(dir, need);
+  check(l.size() == 1 && l[0] == need.detail, "a short reason stays on one line");
+
+  need.detail = "Backups have not run for four days, the movies drive is missing, and the Windows PC has not copied any new movies to the Pi since then, so look at the Drives page.";
+  l = needLines(dir, need);
+  check(l.size() == 2 && !endsWithEllipsis(l[0]) && endsWithEllipsis(l[1]), "a longer one is cut on the second line only", l.empty() ? "" : l.back().c_str());
+
+  need.area = "+3 more";
+  l = needLines(dir, need);
+  check(l.size() == 2 && endsWithEllipsis(l[0]) && l[1] == "+3 more", "a row with more to say keeps its third line", l.empty() ? "" : l[0].c_str());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -476,6 +509,7 @@ int main(int argc, char** argv) {
   const char* ppmDir = getenv("WORKSHOP_HOME_IDLE_PPM_DIR");
   layout();
   fitting(dir);
+  needWords(dir);
 
   std::vector<Case> cases;
   cases.push_back({"calm", baseModel()});
@@ -487,8 +521,17 @@ int main(int argc, char** argv) {
     c.model.need[0].detail = "Nothing needs you right now.";
     c.model.need[1] = ::ui::NeedItem{};
     c.model.need[1].tone = ::ui::NeedTone::Warn;
-    c.model.need[1].title = "Local AI";
-    c.model.need[1].detail = "Every card is on the Local AI tab";
+    c.model.need[1].title = "Pi Hub";
+    c.model.need[1].detail = "Every card is on the Pi Hub tab";
+    cases.push_back(c);
+  }
+  {  // the camera's warning and nothing more to say: its words on two lines, inside the card
+    Case c{"two-line-reason", baseModel()};
+    c.model.need[0] = c.model.need[1] = ::ui::NeedItem{};
+    c.model.need[0].title = "No camera picture";
+    c.model.need[0].detail = "LAN Only Liveview is off on the printer, and the Mac bridge has no picture.";
+    c.model.need[1].title = "Bambu H2D";
+    c.model.need[1].detail = "Done: clear the plate";
     cases.push_back(c);
   }
   {

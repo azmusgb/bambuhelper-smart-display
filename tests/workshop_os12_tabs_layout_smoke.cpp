@@ -137,6 +137,7 @@ void checkTree(const char* o) {
   // Head-repeat mapping: n cards, then the tools in order.
   {
     const ViewSpec& w = view(View::WorkshopSetup);
+    check(!strcmp(w.title, "Pi Hub") && !strcmp(view(View::WorkshopInventory).title, "Pi Hub"), "the third tab's page is called Pi Hub", o);
     check(itemCount(w, 0) == w.itemCount && itemCount(w, 3) == w.itemCount + 2 && itemCount(w, 99) == w.itemCount + kMaxAiRows - 1, "Local AI rows: at least one, at most six", o);
     // 30 Dec 2026: Ask, Latest image and Approvals are gone: the touchscreen is for printing.
     check(w.items[1].id == ItemId::WsPair, "after the cards, the connection", o);

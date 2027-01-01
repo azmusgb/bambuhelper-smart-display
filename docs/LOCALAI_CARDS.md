@@ -1,24 +1,24 @@
 # Local AI cards
 
 **Where they show (12.4.0):**
-- **Local AI tab** (third tab, sparkle icon): every card, one row each, then the workshop tools (filament, timer,
+- **Pi Hub tab** (third tab, sparkle icon): every card, one row each, then the workshop tools (filament, timer,
   note).
 - **Home (printing):** the first row is the workshop timer while it runs, else the **Print lab card** while a lab
-  run prints ("Lab · E-021", since 26 Oct 2026), else the first "Needs you" item; it opens the Local AI tab.
+  run prints ("Lab · E-021", since 26 Oct 2026), else the first "Needs you" item; it opens the Pi Hub tab.
 - **Idle Home, at a glance (since the Home redesign after 12.8.0; two rows since 26 Oct 2026):** one screen, no
   scrolling. The header shows the time and the weather card's temperature and sky ("66° Sunny"). Then **two "Needs
-  you" rows** (title and one line each, "+N more" on the second): the top two of Pi Hub's one list (the feed's
+  you" rows** (title and one line each, "+N more" on the second; a reason too long for its line takes a second one when there is no "+N more"): the top two of Pi Hub's one list (the feed's
   `needs`, in Pi Hub's order, the same list Pi Hub and the Print lab page show; an empty list is All clear). Without `needs` (Pi Hub not
   answering) they are Local AI's cards ranked bad, attention, warning, work under way, All clear, and the second
-  row says "Pi Hub isn't answering" when there is only one. A tap opens the Local AI tab at that item. Then the
+  row says "Pi Hub isn't answering" when there is only one. A tap opens the Pi Hub tab at that item. Then the
   **printer card**: its state in large type ("Finished 1:21 PM", "Ready", "Offline") and one line of detail (the
   last job, or nozzle and bed temperatures). Then the timer. Information cards (disks, music, finished work) are on
-  the Local AI tab only. `homeSummaryTop`, `printingExtraIndex` and `weatherShort` in
+  the Pi Hub tab only. `homeSummaryTop`, `printingExtraIndex` and `weatherShort` in
   `workshop_localai_feed_core.hpp` decide what shows; `copyUtf8` cuts every title and line on a character boundary.
 - **Lab cards** (kind `lab`): "Lab · E-021" (busy) while a lab run prints, and "Judge E-021" (attention, `ask:
   "lab-judge"`, `run: "PR-021-01"`) when it finished without a verdict. The display keeps the card's `run` for the
   Judge it sheet.
-- **Judge it (26 Oct 2026):** a tap on the "Judge E-021" row (idle Home or the Local AI tab) opens the same Judge it
+- **Judge it (26 Oct 2026):** a tap on the "Judge E-021" row (idle Home or the Pi Hub tab) opens the same Judge it
   sheet as the phone, one strip per screen. The header says `Judge it · E-021 · Strip 21B (2 of 3)` and has **Later**.
   Each criterion is a row: its label, a chip per choice and "–" (not judged, sent as null). Chips wrap to two lines;
   a strip with more criteria than fit scrolls inside the sheet (the arrows between Back and Next). The last page has
@@ -33,7 +33,7 @@
   with `replace: true`. A test without criteria says "Judge it on your phone: …". The same draft resent keeps its
   `rq-` id (Local AI counts it once); any change, or Change it, makes a new one. The draft stays in RAM until Send or
   10 minutes without a touch. **Later** hides the judge card on this display for 2 hours: idle Home's rows, the calm
-  screen's rotation and opening by itself (the Local AI tab still lists it as a row; Pi Hub and the phone still show
+  screen's rotation and opening by itself (the Pi Hub tab still lists it as a row; Pi Hub and the phone still show
   it). Once per judge card, the sheet also opens by itself when a
   tap wakes the calm screen. The sheet is up only while you're on it: any navigation away (a tab, another page,
   `/hub/show` of another view, waking the calm screen) closes it, and "Nothing to judge right now." closes itself
@@ -69,7 +69,7 @@ a file without it means Local AI, so existing displays are unchanged.
 
 **Pair with Pi Hub:**
 1. On Pi Hub, open **System › Workshop display › Pair display**. It shows a 6-digit code for 10 minutes.
-2. On the display's pairing screen (**Local AI tab › Connection**) or in the Local Portal (**More › Display
+2. On the display's pairing screen (**Pi Hub tab › Connection**) or in the Local Portal (**More › Display
    connection**), choose **Pi Hub** and type the code.
 3. The display reads Pi Hub's CA from `http://10.0.0.80/home-ca.crt`, sends the code over HTTPS pinned to it (name
    `home.home.arpa`) and saves the new key, which starts `hubd_`, with the CA.
@@ -96,7 +96,7 @@ Captures: `/hub/show localai-pairhub` (the pairing screen with Pi Hub chosen), `
 ## Set up (once)
 
 **Since 12.7: pair.** In Local AI, open **Services › Workshop display › Pair display**; it shows a 6-digit code for
-10 minutes. Type it on the display (**Local AI tab › Connection**) or in the Local Portal (**More › Display
+10 minutes. Type it on the display (**Pi Hub tab › Connection**) or in the Local Portal (**More › Display
 connection**). The display reads Local AI's CA over plain HTTP, sends the code over HTTPS pinned to it, and saves
 the new display key with the CA. Pairing again replaces the key (Local AI stops recognising the old one at once; while its sign-in is report-only, an unrecognised caller is still only reported); **Unpair** in the
 portal forgets it on the display.
@@ -151,7 +151,7 @@ For captures, `/hub/show calm` opens the calm screen when it is turned on.
   AI it falls back to the minute poll.
 - **Messages.** Local AI's messages (`POST /api/display/notify`, and the notification kinds picked in
   `/api/display/alerts`) show as a banner over the header for 12 s (20 s when it needs you), with a chime when asked;
-  they wake the calm screen. A tap does the message's action: start the workshop timer, or open the Local AI tab, the
+  they wake the calm screen. A tap does the message's action: start the workshop timer, or open the Pi Hub tab, the
   camera or the printer.
 - **Cards.** Finished work (`done`) and the fullest disk (`disk`) are kinds too. On the tab, a card has a chevron only
   when a tap opens something: Judge it, Printer while its plate waits, or pairing while nothing is paired.

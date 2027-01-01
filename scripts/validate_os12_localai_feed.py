@@ -169,8 +169,11 @@ def validate(repo: Path) -> None:
     for control in ("uiBottomNav(", "wsDrawRowBody(", "hubV1125Action(", "wsDrawChevronRight("):
         forbid(card, control, "the card is display only")
     # 12.4.0: Local AI is the third tab, leads the calm screen and takes Home's bottom row.
-    need(hub, 'labels[4]={"Home","Printer","Local AI","More"}', "the third tab is Local AI")
-    need(web, '{"id":"workshop","label":"Local AI"', "the catalog names the third tab Local AI")
+    need(hub, 'labels[4]={"Home","Printer","Pi Hub","More"}', "the third tab is Pi Hub")
+    need(web, '{"id":"workshop","label":"Pi Hub"', "the catalog names the third tab Pi Hub")
+    need(hub, 'kNames[3] = {"Home", "Printer", "Pi Hub"}', "the way back to the third tab says Pi Hub")
+    need(hub, '"Every card is on the Pi Hub tab"', "idle Home names the tab as the tab bar does")
+    need(hub, '"Pi Hub display %s", WORKSHOP_OS_RELEASE_VERSION', "the version line names the same product")
     need(calm, "if (aiFirst) wtDrawCalmAiCard(c.status, wtCalmCard(rot, hid, shown));", "Local AI's card leads the calm screen")
     need(calm, "const int8_t hid = wtJudgeHiddenIndex();", "26 Oct 2026: Later hides the judge card from the calm rotation too")
     need(calm, "printerBusy", "the printer's line only while it is doing something")
